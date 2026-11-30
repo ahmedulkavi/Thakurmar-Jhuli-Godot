@@ -22,7 +22,6 @@ var prompt: Label
 var active := false
 var beaten := false
 var clock := 0.0
-var victory_delay := -1.0
 var islands: Array[StaticBody2D] = []
 
 func _ready() -> void:
@@ -108,10 +107,6 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	clock += delta
 	prompt.visible = can_enter()
-	if victory_delay >= 0.0:
-		victory_delay -= delta
-		if victory_delay < 0.0:
-			boss_defeated.emit()
 	queue_redraw()
 
 func can_enter() -> bool:
@@ -130,7 +125,6 @@ func traverse() -> bool:
 func reset_encounter() -> void:
 	active = false
 	beaten = false
-	victory_delay = -1.0
 	gate_collision.set_deferred("disabled", false)
 	exit_collision.set_deferred("disabled", false)
 	boss.reset_boss()
@@ -141,7 +135,7 @@ func _on_boss_defeated() -> void:
 	beaten = true
 	gate_collision.set_deferred("disabled", true)
 	exit_collision.set_deferred("disabled", true)
-	victory_delay = 1.6
+	boss_defeated.emit()
 
 func _make_island(at: Vector2) -> void:
 	var island := StaticBody2D.new()

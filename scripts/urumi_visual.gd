@@ -49,6 +49,7 @@ var pose_frame := 0
 var phase: StringName = &"windup"
 var progress := 0.0
 var facing := 1.0
+var corruption := 0.0
 var blades: Array[PackedVector2Array] = []
 var trails: Array[Dictionary] = []
 
@@ -159,8 +160,9 @@ func _build_ribbon(blade: int) -> PackedVector2Array:
 func _draw() -> void:
 	for trail in trails:
 		var fade := (1.0 - float(trail.age) / 0.08) * 0.12
-		draw_polyline(trail.points, Color(0.57, 0.40, 0.88, fade), 4.0, true)
+		var trail_color := Color(0.57, 0.40, 0.88, fade).lerp(Color(0.95, 0.12, 0.22, fade), corruption)
+		draw_polyline(trail.points, trail_color, 4.0, true)
 	for points in blades:
-		draw_polyline(points, Color(0.29, 0.13, 0.48, 0.32), 6.0, true)
-		draw_polyline(points, Color("34253e"), 3.2, true)
-		draw_polyline(points, Color("d8c9ec"), 1.4, true)
+		draw_polyline(points, Color(0.29, 0.13, 0.48, 0.32).lerp(Color(0.77, 0.03, 0.12, 0.32), corruption), 6.0, true)
+		draw_polyline(points, Color("34253e").lerp(Color("42131f"), corruption), 3.2, true)
+		draw_polyline(points, Color("d8c9ec").lerp(Color("ff5368"), corruption), 1.4, true)

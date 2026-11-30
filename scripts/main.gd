@@ -17,6 +17,8 @@ const BLOOD_AMULET_TEXTURE = preload("res://assets/blood-amulet.png")
 const BLOOD_BLADE_ICON = preload("res://assets/blood-blade-icon.png")
 const FOREST_MUSIC = preload("res://assets/forest-music.ogg")
 const BOSS_MUSIC = preload("res://assets/shakchunni-music-louder.ogg")
+const UNDERWATER_MUSIC = preload("res://assets/underwater-music.ogg")
+const OTHER_PRINCE_MUSIC = preload("res://assets/other-prince-music.ogg")
 const FOREST_MUSIC_ENABLED := true
 const SOUND_EFFECTS = preload("res://scripts/sound_effects.gd")
 
@@ -27,6 +29,7 @@ const SOUND_EFFECTS = preload("res://scripts/sound_effects.gd")
 @onready var world: SubViewport = $Interface/GameFrame/ViewportContainer/World
 var mode: StringName = &"playing"
 var character_menu: Control
+var menu_restart: Button
 var menu_resume: Button
 var menu_stats: Dictionary = {}
 var menu_items: Dictionary = {}
@@ -48,12 +51,16 @@ var sans: SystemFont
 var pause_button: Button
 var combat_panel: Panel
 var health_bar: ProgressBar
+var health_fill: StyleBoxFlat
+var health_background: StyleBoxFlat
 var stamina_bar: ProgressBar
 var magic_bar: ProgressBar
 var boss_title: Label
 var boss_panel: Control
 var boss_health: ProgressBar
 var boss_phase: Label
+var humanity_panel: Control
+var humanity_bar: ProgressBar
 var essence_count: Label
 var god_mode_indicator: Label
 var stance_icon: TextureRect
@@ -90,6 +97,9 @@ var merchant_close: Button
 var windowed_mode: Window.Mode = Window.MODE_MAXIMIZED
 var music_player: AudioStreamPlayer
 var boss_music_player: AudioStreamPlayer
+var underwater_music_player: AudioStreamPlayer
+var other_prince_music_player: AudioStreamPlayer
+var active_music_player: AudioStreamPlayer
 var boss_music_active := false
 var music_tween: Tween
 var sound_effects: Node
@@ -124,6 +134,7 @@ func _ready() -> void:
 	_build_boss_hud()
 	forest.journey_complete.connect(complete_journey)
 	forest.player.health_changed.connect(_update_health)
+	forest.player.demonic_progress_changed.connect(_update_demonic_health_bar)
 	forest.player.stamina_changed.connect(_update_stamina)
 	forest.player.magic_changed.connect(_update_magic)
 	forest.player.stance_changed.connect(_update_stance)
@@ -131,17 +142,21 @@ func _ready() -> void:
 	forest.player.sword_equipped.connect(_on_sword_equipped)
 	forest.player.amulet_equipped.connect(_on_amulet_equipped)
 	forest.player.blood_amulet_collected.connect(_on_blood_amulet_collected)
+	forest.ruins.naga_ring_collected.connect(_on_naga_ring_collected)
 	forest.player.died.connect(_on_player_died)
 	forest.player.resting_started.connect(_open_rest_menu)
 	var rival: CharacterBody2D = forest.underwater.boss
 	rival.started.connect(func() -> void:
 		boss_title.text = "The Other Prince"
 		_update_boss_health(rival.health, rival.MAX_HEALTH)
-		_set_boss_music(true)
+		_update_humanity(rival.humanity)
+		humanity_panel.show()
+		_update_music()
 		boss_panel.show())
 	rival.health_changed.connect(_update_boss_health)
+	rival.humanity_changed.connect(_update_humanity)
 	rival.stance_changed.connect(func(title: String) -> void: boss_phase.text = title)
-	rival.ended.connect(_on_boss_reset)
+	rival.ended.connect(_hide_boss_hud)
 	forest.boss_arena.encounter_started.connect(_on_boss_started)
 	forest.boss_arena.encounter_reset.connect(_on_boss_reset)
 	forest.boss_arena.boss.health_changed.connect(_update_boss_health)
@@ -163,42 +178,61 @@ func _ready() -> void:
 func _play_sound(cue: StringName) -> void:
 	sound_effects.call("play_cue", cue)
 
+func _process(_delta: float) -> void:
+	_update_music()
+
 func _start_music() -> void:
-	music_player = AudioStreamPlayer.new()
-	music_player.name = "ForestMusic"
-	music_player.process_mode = Node.PROCESS_MODE_ALWAYS
-	var track := FOREST_MUSIC.duplicate() as AudioStreamOggVorbis
-	track.loop = true
-	music_player.stream = track
-	music_player.volume_db = -10.0
-	add_child(music_player)
-	boss_music_player = AudioStreamPlayer.new()
-	boss_music_player.name = "ShakchunniMusic"
-	boss_music_player.process_mode = Node.PROCESS_MODE_ALWAYS
-	var boss_track := BOSS_MUSIC.duplicate() as AudioStreamOggVorbis
-	boss_track.loop = true
-	boss_music_player.stream = boss_track
-	boss_music_player.volume_db = -45.0
-	add_child(boss_music_player)
+	music_player = _make_music_player("ForestMusic", FOREST_MUSIC)
+	boss_music_player = _make_music_player("ShakchunniMusic", BOSS_MUSIC)
+	underwater_music_player = _make_music_player("UnderwaterMusic", UNDERWATER_MUSIC)
+	other_prince_music_player = _make_music_player("OtherPrinceMusic", OTHER_PRINCE_MUSIC)
 	if FOREST_MUSIC_ENABLED:
+		active_music_player = music_player
+		music_player.volume_db = -10.0
 		music_player.play()
 
+func _make_music_player(player_name: String, stream: AudioStreamOggVorbis) -> AudioStreamPlayer:
+	var player := AudioStreamPlayer.new()
+	player.name = player_name
+	player.process_mode = Node.PROCESS_MODE_ALWAYS
+	var track := stream.duplicate() as AudioStreamOggVorbis
+	track.loop = true
+	player.stream = track
+	player.volume_db = -45.0
+	add_child(player)
+	return player
+
 func _set_boss_music(enabled: bool) -> void:
-	if not FOREST_MUSIC_ENABLED or boss_music_active == enabled:
-		return
 	boss_music_active = enabled
+	_update_music()
+
+func _update_music() -> void:
+	if not FOREST_MUSIC_ENABLED:
+		return
+	if forest.underwater.boss.active and forest.player.health > 0:
+		_crossfade_music(other_prince_music_player, -8.0)
+	elif boss_music_active:
+		_crossfade_music(boss_music_player, -8.0)
+	elif forest.player.position.x >= ForestPrince.WATER_START_X:
+		_crossfade_music(underwater_music_player, -8.0)
+	else:
+		_crossfade_music(music_player, -10.0)
+
+func _crossfade_music(incoming: AudioStreamPlayer, volume_db: float) -> void:
+	if incoming == active_music_player:
+		return
+	active_music_player = incoming
 	if music_tween and music_tween.is_valid():
 		music_tween.kill()
-	var incoming := boss_music_player if enabled else music_player
-	var outgoing := music_player if enabled else boss_music_player
 	if not incoming.playing:
 		incoming.volume_db = -45.0
 		incoming.play()
-	music_tween = create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-	music_tween.set_parallel(true)
-	music_tween.tween_property(incoming, "volume_db", -10.0 if not enabled else -8.0, 1.0)
-	music_tween.tween_property(outgoing, "volume_db", -45.0, 1.0)
-	music_tween.chain().tween_callback(outgoing.stop)
+	music_tween = create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS).set_parallel(true)
+	music_tween.tween_property(incoming, "volume_db", volume_db, 1.0)
+	for outgoing in [music_player, boss_music_player, underwater_music_player, other_prince_music_player]:
+		if outgoing != incoming and outgoing.playing:
+			music_tween.tween_property(outgoing, "volume_db", -45.0, 1.0)
+			music_tween.tween_callback(outgoing.stop).set_delay(1.0)
 
 func _on_boss_music_end() -> void:
 	_set_boss_music(false)
@@ -252,6 +286,14 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if mode == &"paused" and not event.is_echo():
+		if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_A:
+			if menu_restart.has_focus() or menu_resume.has_focus():
+				get_viewport().set_input_as_handled()
+				if menu_restart.has_focus():
+					restart_journey()
+				else:
+					resume_journey()
+				return
 		var left := event.is_action_pressed("move_left") or event.is_action_pressed("stance_royal")
 		var right := event.is_action_pressed("move_right") or event.is_action_pressed("stance_steel")
 		var up := event.is_action_pressed("move_up")
@@ -358,14 +400,11 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 	if mode == &"playing" and event.is_action_pressed("interact") and not event.is_echo():
-		if forest.try_rest() or forest.boss_arena.traverse() or forest.underwater.traverse():
+		if forest.try_rest() or forest.boss_arena.traverse() or forest.underwater.traverse() or forest.try_castle_interact() or forest.try_ruins_interact():
 			get_viewport().set_input_as_handled()
 			_release_actions()
 		return
-	if event.is_action_pressed("restart"):
-		restart_journey()
-		get_viewport().set_input_as_handled()
-	elif event.is_action_pressed("pause"):
+	if event.is_action_pressed("pause"):
 		if mode == &"playing":
 			pause_journey()
 		elif mode == &"paused":
@@ -429,18 +468,29 @@ func complete_journey() -> void:
 	victory_screen.get_node("Restart").grab_focus()
 
 func _on_player_died() -> void:
+	humanity_panel.hide()
 	mode = &"defeated"
 	kicker.text = "T H E   L I G H T   S T I L L   W A I T S"
 	heading.text = "The prince has fallen"
-	copy.text = "Claim the blade. Watch for the shades' glow."
+	copy.text = "Find the Naga Ring in the river ruins before entering the water." if forest.player.drowned else "Claim the blade. Watch for the shades' glow."
 	primary.text = "TRY AGAIN     →"
-	hint.text = "Press R to restart"
+	hint.text = "Select to restart"
 	_show_overlay()
 
 func _update_health(current: int, maximum: int) -> void:
 	health_bar.max_value = maximum
 	health_bar.value = current
-	health_bar.add_theme_stylebox_override("fill", _box(Color("f16b62") if current <= 30 else Color("c94b4b"), Color.TRANSPARENT, 3))
+	_update_health_fill(forest.player.demonic_progress)
+
+func _update_health_fill(progress: float) -> void:
+	var red := Color("f16b62") if health_bar.value <= 30.0 else Color("c94b4b")
+	health_fill.bg_color = red.lerp(Color("390c19"), progress)
+
+func _update_demonic_health_bar(progress: float) -> void:
+	_update_health_fill(progress)
+	health_fill.border_color = Color(0.65, 0.24, 0.32, progress)
+	health_background.bg_color = Color("192e27").lerp(Color("130c12"), progress)
+	health_background.border_color = Color("52695a").lerp(Color("61404c"), progress)
 
 func _update_stamina(current: float, maximum: float) -> void:
 	stamina_bar.max_value = maximum
@@ -487,6 +537,10 @@ func _on_blood_amulet_collected() -> void:
 	_play_sound(&"item")
 	_show_item_reveal(&"blood")
 
+func _on_naga_ring_collected() -> void:
+	_play_sound(&"item")
+	_show_item_reveal(&"naga_ring")
+
 func _on_sword_equipped() -> void:
 	_play_sound(&"item")
 	_show_item_reveal(&"sword")
@@ -510,7 +564,7 @@ func resume_journey() -> void:
 	get_tree().paused = false
 
 func restart_journey() -> void:
-	var use_checkpoint := mode == &"defeated" and forest.checkpoint_active
+	var use_checkpoint: bool = forest.checkpoint_active or forest.boss_arena.beaten or forest.underwater.boss.health <= 0
 	if reveal_tween and reveal_tween.is_valid():
 		reveal_tween.kill()
 	amulet_reveal.hide()
@@ -534,7 +588,7 @@ func restart_journey() -> void:
 	get_tree().paused = false
 
 func _release_actions() -> void:
-	for action in [&"move_left", &"move_right", &"move_up", &"move_down", &"jump", &"attack", &"heal", &"interact"]:
+	for action in [&"move_left", &"move_right", &"move_up", &"move_down", &"jump", &"attack", &"heal", &"roll", &"interact"]:
 		Input.action_release(action)
 
 func _build_boss_hud() -> void:
@@ -561,22 +615,51 @@ func _build_boss_hud() -> void:
 	boss_panel.add_child(boss_health)
 	boss_phase = _label(boss_panel, "", Vector2(0, 70), 13, Color("d5a7d9"), italic)
 	boss_phase.size.x = 900
+	humanity_panel = Control.new()
+	humanity_panel.name = "Humanity"
+	humanity_panel.position = Vector2(555, 66)
+	humanity_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	boss_panel.add_child(humanity_panel)
+	var humanity_label := _label(humanity_panel, "Humanity", Vector2.ZERO, 16, Color("f2cebf"), serif)
+	humanity_label.add_theme_constant_override("outline_size", 4)
+	humanity_label.add_theme_color_override("font_outline_color", Color("120e1b"))
+	humanity_bar = ProgressBar.new()
+	humanity_bar.name = "HumanityBar"
+	humanity_bar.position = Vector2(85, 7)
+	humanity_bar.max_value = 1.0
+	humanity_bar.step = 0.0
+	humanity_bar.value = 1.0
+	humanity_bar.show_percentage = false
+	humanity_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	humanity_bar.add_theme_stylebox_override("background", _box(Color("32121d"), Color("826067"), 3))
+	humanity_bar.add_theme_stylebox_override("fill", _box(Color("e7b59c"), Color.TRANSPARENT, 3))
+	humanity_panel.add_child(humanity_bar)
+	humanity_bar.size = Vector2(260, 10)
+	humanity_panel.hide()
 	boss_panel.hide()
 
 func _on_boss_started() -> void:
 	boss_title.text = "SHAKCHUNNI, REAPER OF FOREST"
+	humanity_panel.hide()
 	_set_boss_music(true)
 	boss_panel.show()
 	_update_boss_health(forest.boss_arena.boss.health, forest.boss_arena.boss.MAX_HEALTH)
 
 func _on_boss_reset() -> void:
 	_set_boss_music(false)
+	_hide_boss_hud()
+
+func _hide_boss_hud() -> void:
 	boss_panel.hide()
+	humanity_panel.hide()
 	boss_phase.text = ""
 
 func _update_boss_health(current: int, maximum: int) -> void:
 	boss_health.max_value = maximum
 	boss_health.value = current
+
+func _update_humanity(remaining: float) -> void:
+	humanity_bar.value = remaining
 
 func _update_boss_phase(phase: StringName) -> void:
 	if phase == &"laugh":
@@ -953,9 +1036,9 @@ func _build_chrome() -> void:
 	_build_combat_hud()
 	_build_essence_hud()
 	var x: float = 40
-	for group in [["A", "D", "MOVE"], ["←", "→", "STANCE"], ["SPACE", "JUMP"], ["J / X", "ATTACK"], ["H", "HEAL"], ["R", "RESTART"]]:
+	for group in [["A", "D", "MOVE"], ["←", "→", "STANCE"], ["SPACE", "JUMP"], ["J / X", "ATTACK"], ["H", "HEAL"], ["R", "ROLL"]]:
 		for token: String in group:
-			if token in ["MOVE", "STANCE", "JUMP", "ATTACK", "HEAL", "PAUSE", "RESTART"]:
+			if token in ["MOVE", "STANCE", "JUMP", "ATTACK", "HEAL", "PAUSE", "ROLL"]:
 				var name_label := _label(interface, token, Vector2(x + 3, 877), 10, MUTED)
 				x += name_label.get_minimum_size().x + 33
 			elif token == "or":
@@ -1010,6 +1093,8 @@ func _build_combat_hud() -> void:
 	combat_panel.add_theme_stylebox_override("panel", _box(Color(0.035, 0.09, 0.08, 0.86), Color("52695a"), 5))
 	frame.add_child(combat_panel)
 	health_bar = _resource_bar(combat_panel, Vector2(8, 7), Color("c94b4b"))
+	health_fill = health_bar.get_theme_stylebox("fill") as StyleBoxFlat
+	health_background = health_bar.get_theme_stylebox("background") as StyleBoxFlat
 	stamina_bar = _resource_bar(combat_panel, Vector2(8, 24), Color("79c977"))
 	magic_bar = _resource_bar(combat_panel, Vector2(8, 41), Color("4fa7e8"))
 	magic_bar.hide()
@@ -1099,7 +1184,7 @@ func _show_item_reveal(item: StringName) -> void:
 	amulet_reveal.modulate = Color.WHITE
 	reveal_shade.color.a = 0.0
 	var blood_reveal := item == &"blood"
-	var green_reveal := item in [&"hunter", &"shakchunni_essence"]
+	var green_reveal := item in [&"hunter", &"shakchunni_essence", &"naga_ring"]
 	reveal_halo.modulate = Color(0.38, 1.0, 0.55) if green_reveal else Color(1.0, 0.35, 0.35) if blood_reveal else Color.WHITE
 	reveal_title.add_theme_color_override("font_color", Color("c8ffd3") if green_reveal else Color("ffd4c7") if blood_reveal else Color("d8f5ff"))
 	reveal_copy.add_theme_color_override("font_color", Color("a6e8b4") if green_reveal else Color("f5b8ad") if blood_reveal else Color("a8dfed"))
@@ -1126,6 +1211,10 @@ func _show_item_reveal(item: StringName) -> void:
 			reveal_art.texture = BLOOD_AMULET_TEXTURE
 			reveal_title.text = "BLOOD AMULET DISCOVERED"
 			reveal_copy.text = "An ancient amulet pulsing with a mysterious crimson power."
+		&"naga_ring":
+			reveal_art.texture = ForestLevel.RUINS_STAGE.RING
+			reveal_title.text = "NAGA RING"
+			reveal_copy.text = ForestLevel.RUINS_STAGE.RING_DESCRIPTION
 		&"essence":
 			reveal_art.texture = ESSENCE_COIN
 			reveal_title.text = "ESSENCE DISCOVERED"
@@ -1216,7 +1305,7 @@ void fragment() {
 	restart.name = "Restart"
 	restart.pressed.connect(restart_journey)
 	victory_screen.add_child(restart)
-	var restart_hint := _label(victory_screen, "Press R to restart", Vector2(440, 525), 14, Color("d1c6a4"), italic)
+	var restart_hint := _label(victory_screen, "Select to restart", Vector2(440, 525), 14, Color("d1c6a4"), italic)
 	restart_hint.size.x = 400
 	restart_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	victory_screen.hide()
@@ -1251,6 +1340,7 @@ func _build_character_menu() -> void:
 	_menu_inventory_item(panel, "blood", "Blood Amulet", BLOOD_AMULET_TEXTURE)
 	_menu_inventory_item(panel, "essence", "Essence", ESSENCE_COIN)
 	_menu_inventory_item(panel, "shakchunni_essence", "Essence of Shakchunni", SHAKCHUNNI_ESSENCE_ICON)
+	_menu_inventory_item(panel, "naga_ring", "Naga Ring", ForestLevel.RUINS_STAGE.RING)
 	menu_item_title = _label(panel, "Inventory empty", Vector2(36, 500), 19, GOLD, serif)
 	menu_item_title.size = Vector2(325, 30)
 	menu_item_description = _label(panel, "Collect items on your journey.", Vector2(36, 530), 14, PAPER, italic)
@@ -1268,6 +1358,10 @@ func _build_character_menu() -> void:
 	_menu_direction_slot(panel, "left", "LEFT", Vector2(755, 275), ROYAL_STANCE_ICON)
 	_menu_direction_slot(panel, "right", "RIGHT", Vector2(985, 275), STEEL_STANCE_ICON)
 	_menu_direction_slot(panel, "down", "DOWN", Vector2(870, 390), null)
+	menu_restart = _button("RESTART", Vector2(405, 532), Vector2(295, 46))
+	menu_restart.name = "Restart"
+	menu_restart.pressed.connect(restart_journey)
+	panel.add_child(menu_restart)
 	menu_resume = _button("CONTINUE JOURNEY", Vector2(730, 532), Vector2(365, 46), true)
 	menu_resume.name = "Continue"
 	menu_resume.pressed.connect(resume_journey)
@@ -1319,8 +1413,20 @@ func _describe_inventory_item(key: String) -> void:
 		"shakchunni_essence":
 			menu_item_title.text = "Essence of Shakchunni"
 			menu_item_description.text = "A unique spirit required to buy Hunter Stance."
+		"naga_ring":
+			menu_item_title.text = "Naga Ring"
+			menu_item_description.text = ForestLevel.RUINS_STAGE.RING_DESCRIPTION
 
 func _navigate_inventory(left: bool, right: bool, up: bool, down: bool) -> void:
+	if menu_restart.has_focus() or menu_resume.has_focus():
+		if left or right:
+			if menu_resume.has_focus():
+				menu_restart.grab_focus()
+			else:
+				menu_resume.grab_focus()
+		elif up and not menu_visible_items.is_empty():
+			menu_visible_items.back().grab_focus()
+		return
 	if menu_visible_items.is_empty():
 		menu_resume.grab_focus()
 		return
@@ -1377,8 +1483,8 @@ func _refresh_character_menu() -> void:
 	menu_stats["Counter"].text = str(prince.COUNTER_DAMAGE) if forest.has_steel_stance else "?"
 	menu_stats["Defense"].text = "%d%%" % prince.defense
 	menu_visible_items.clear()
-	for key in ["sword", "healing", "blood", "essence", "shakchunni_essence"]:
-		var available: bool = {"sword": prince.has_sword, "healing": prince.has_amulet, "blood": prince.has_blood_amulet, "essence": forest.has_discovered_essence or forest.essence > 0, "shakchunni_essence": forest.has_shakchunni_essence}[key]
+	for key in menu_items:
+		var available: bool = {"sword": prince.has_sword, "healing": prince.has_amulet, "blood": prince.has_blood_amulet, "essence": forest.has_discovered_essence or forest.essence > 0, "shakchunni_essence": forest.has_shakchunni_essence, "naga_ring": forest.ruins.has_naga_ring}[key]
 		var item: Button = menu_items[key]
 		item.visible = available
 		if available:

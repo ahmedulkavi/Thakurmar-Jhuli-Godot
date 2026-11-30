@@ -18,11 +18,12 @@ const SOUNDS := {
 	&"stance": preload("res://assets/sfx/stance.wav"),
 	&"hunter_bow": preload("res://assets/sfx/hunter_bow.wav"),
 	&"hunter_roll": preload("res://assets/sfx/hunter_roll.wav"),
+	&"summit_bell": preload("res://assets/sfx/summit_bell.wav"),
 }
 const LEVELS := {&"jump": -13.0, &"land": -17.0, &"swing": -13.0, &"hit": -12.0,
 	&"land_grass": -16.0, &"land_wood": -16.0, &"land_stone": -16.0,
 	&"hurt": -11.0, &"counter": -10.0, &"block": -11.0, &"item": -12.0, &"essence": -19.0,
-	&"heal": -14.0, &"stance": -17.0, &"hunter_bow": -13.0, &"hunter_roll": -18.0}
+	&"heal": -14.0, &"stance": -17.0, &"hunter_bow": -13.0, &"hunter_roll": -18.0, &"summit_bell": -9.0}
 
 var voices: Array[AudioStreamPlayer] = []
 var next_voice := 0

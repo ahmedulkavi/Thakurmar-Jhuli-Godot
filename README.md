@@ -14,12 +14,13 @@ Open **`project.godot` in Godot 4.7.2** and press **F6** with `scenes/main.tscn`
 | Swim in the underwater kingdom | A / D to move, W / S to rise or dive, Space to rise | Left stick to move, A to rise |
 | Climb revealed ladder | W / Up; S / Down | D-pad up / down or left stick |
 | Attack / chain sword strikes after pickup | J / X / left mouse button | X / left face button |
-| Magic: focus healing / Hunter dodge roll | Hold H / press H | B / right face button |
+| Focus healing | Hold H | Hold Triangle / Y |
+| Roll | R | Circle / B |
 | Rest at the fountain | E | Right shoulder / RB |
 | Navigate resting menu | W / S | D-pad up / down |
 | Toggle god mode (debug) | G | Select / Back |
 | Pause / resume | Esc | Start |
-| Restart, including while paused or finished | R | Y / top face button |
+| Restart | Select Restart in the pause menu | Select Restart in the pause menu |
 | Toggle fullscreen | F11 | — |
 
 The game starts maximized to fit the current monitor. **F11** switches to the monitor's native fullscreen resolution, including **2560 × 1440 on a QHD / 2K display**, and restores the previous window mode when pressed again. Resizing updates the interface and the forest's rendering resolution automatically. The forest renders at its displayed pixel size while keeping the same gameplay view and proportions.
@@ -40,7 +41,7 @@ The prince takes a small physical step into grounded strikes and keeps normal mo
 
 After pickup, movement uses eight running poses with a natural forward-and-back sword-arm swing: the gripping hand travels behind the hip, passes beside the thigh, and swings forward as the opposite arm counter-swings. The short sword follows the hand and wrist through that arc. The running cycle follows distance travelled; registered hips and soles keep the body aligned when changing direction or entering combat. Jump, landing, and recoil use their own armed poses.
 
-The health bar starts at 100. A shade's lunge deals 25 damage, knocks the prince back, and grants one second of protection with a flashing sprite. At zero health, use **Try Again** or **R** to restart. Restart restores health, stamina, enemies, and the sword pickup. Pause freezes combat along with movement.
+The health bar starts at 100. A shade's lunge deals 25 damage, knocks the prince back, and grants one second of protection with a flashing sprite. At zero health, use **Try Again** to restart. Restart restores health, stamina, enemies, and the sword pickup. Pause freezes combat along with movement.
 
 Defeated monsters drop spinning ghostly coins. Touch one to collect its **Essence**, shown in the upper-right counter: regular bats drop **10**, blue guardian bats **15**, and shades **25**. The first coin opens a skippable introduction. Collected Essence and its discovery survive fountain rests and checkpoint retries. Resting or retrying clears uncollected drops as enemies return; starting a new journey resets the total.
 
@@ -52,9 +53,11 @@ Three guardian bats patrol the original staircase; three more hunt among the bra
 
 Inspired by Bengali folklore descriptions of Shakchunni as a tree-dwelling spirit associated with conch-shell bangles ([USC folklore archive](https://folklore.usc.edu/bengali-legend-shakchunni/), [The Daily Star](https://online.thedailystar.net/life-living/news/top-6-bengali-supernatural-beings-you-should-know-about-halloween-3157066)).
 
-Beyond the fountain, press **E / RB** at the fog to enter Shakchunni's arena. The fog seals during the fight and checkpoint retry resets her. She moves around the arena as she fights. Climb the floating islands to reach her upper body; evade the marked locations before her arm curls out and whips toward them. Her reaching arm bends from a torso-anchored shoulder into a rotating wrist; the skin elongates while the hand and bangles retain their proportions. Anticipation, contact, and retraction flow continuously, including interrupted blocks. Idle and laugh frames interpolate with subtle hair and sari motion, body follow-through, and a collapse that preserves the final pose. After every few strikes she laughs and becomes invulnerable, then attacks much faster for a short time. Defeating her drops the Essence of Shakchunni and the journey continues. Collect it, return to the fountain merchant, and buy Hunter Stance for 200 Essence. Press Up to equip Hunter. Hunter fires arrows with the attack button for 20 magic each; the blue bar refills at 8 magic per second. The magic button performs a forward dodge roll for 30 stamina. The Essence of Shakchunni reveal reads, “When the hunter becomes prey, an apex hunter is born.”
+Beyond the fountain, press **E / RB** at the fog to enter Shakchunni's arena. The fog seals during the fight and checkpoint retry resets her. She moves around the arena as she fights. Climb the floating islands to reach her upper body; evade the marked locations before her arm curls out and whips toward them. Her reaching arm bends from a torso-anchored shoulder into a rotating wrist; the skin elongates while the hand and bangles retain their proportions. Anticipation, contact, and retraction flow continuously, including interrupted blocks. Idle and laugh frames interpolate with subtle hair and sari motion, body follow-through, and a collapse that preserves the final pose. After every few strikes she laughs and becomes invulnerable, then attacks much faster for a short time. Defeating her automatically grants the Essence of Shakchunni and plays its pickup presentation. Return to the fountain merchant, and buy Hunter Stance for 200 Essence. Press Up to equip Hunter. Hunter fires arrows with the attack button for 20 magic each; the blue bar refills at 8 magic per second. All three stances roll for 30 stamina. Press roll to travel in the facing direction. Holding a movement direction turns the prince before rolling. Steel has a heavy roll with 0.15 seconds of invulnerability, Royal a standard roll with 0.28 seconds, and Hunter a light roll with 0.42 seconds. The Essence of Shakchunni reveal reads, “When the hunter becomes prey, an apex hunter is born.”
 
-After the fight, continue right down the riverbank into the underwater kingdom. The prince can breathe beneath the surface without a timer. Swim freely in any stance using the movement controls; press Space or the controller jump button to rise. Royal, Steel, and Hunter each have their own full-body swim animation. Gloom eels warn before dashing at the prince, while coral sentinels patrol and shoot water bolts. Both can be defeated for Essence.
+After the fight, jump onto the river ruins. Swing across the broken spans and use the ladders to reach the Naga Ring in a lower alcove. Falling into the river before taking the ring is fatal. With the ring, you can wade and jump in the shallows beneath the ruins. Head west to Shakchunni's riverbank to enter the underwater kingdom.
+
+The prince can breathe beneath the surface without a timer. Swim freely in any stance using the movement controls. Press Space or the controller jump button to rise. Royal, Steel, and Hunter each have their own full-body swim animation. Gloom eels warn before dashing at the prince, while coral sentinels patrol and shoot water bolts. Both can be defeated for Essence.
 
 The original looping track at `assets/forest-music.ogg` plays during the journey. Set `FOREST_MUSIC_ENABLED` in `scripts/main.gd` to disable it. Its source render can be recreated with `tools/compose_forest_music.py` (Python and NumPy), then encoded as Ogg Vorbis.
 
@@ -136,7 +139,7 @@ godot --headless --path . --fixed-fps 60 --script res://tests/ladder_test.gd
 godot --headless --path . --fixed-fps 60 --script res://tests/magic_amulet_test.gd
 ```
 
-The suite checks floor and boundary collisions, keyboard restart, running animation, the log collision, pause/resume, full and short jumps, buffered jumps, coyote time, traversal of all three obstacles, camera tracking, completion, and restarting from pause and completion. A failed check returns a nonzero exit code.
+The suite checks floor and boundary collisions, running animation, the log collision, pause/resume, full and short jumps, buffered jumps, coyote time, traversal of all three obstacles, camera tracking, completion, and restarting from pause and completion. A failed check returns a nonzero exit code.
 
 For a rendered run that also saves screenshots of the start, pause, journey, and ending to `artifacts/`:
 

@@ -36,13 +36,23 @@ func _run() -> void:
 	Input.action_press("move_right")
 	await _frames(170)
 	Input.action_release("move_right")
-	_check(arena.exit_collision.disabled and prince.position.x > prince.WATER_START_X and prince.in_water, "Defeating Shakchunni opens a walkable bank into the water")
+	_check(prince.health == 0 and prince.drowned and not prince.in_water, "Walking into the riverbank water before getting the ring is fatal")
+	game.restart_journey()
+	arena._on_boss_defeated()
+	prince.has_naga_ring = true
+	prince.position = Vector2(9100, forest.GROUND_Y)
+	await _frames(5)
+	Input.action_press("move_right")
+	await _frames(170)
+	Input.action_release("move_right")
+	_check(arena.exit_collision.disabled and prince.position.x > prince.WATER_START_X and prince.in_water, "The Naga Ring lets the prince swim in from Shakchunni's bank")
 	Input.action_press("move_left")
 	await _frames(300)
 	Input.action_release("move_left")
 	_check(not prince.in_water and prince.is_on_floor() and prince.position.x < forest.FOREST_FLOOR_END - 80.0, "Holding left carries the prince up the bank and onto the forest floor (x=%.1f)" % prince.position.x)
 	prince.position = Vector2(11000, 760)
 	prince.velocity = Vector2.ZERO
+	prince.in_water = true
 	await _frames(3)
 	var starting_y: float = prince.position.y
 	Input.action_press("move_down")
@@ -125,6 +135,8 @@ func _run() -> void:
 	var naga: CharacterBody2D = water.enemies[7]
 	prince.god_mode = false
 	prince.equip_sword()
+	prince.has_naga_ring = true
+	prince.in_water = true
 	prince.position = naga.position + Vector2(65, 60)
 	naga.set_physics_process(true)
 	for i in range(120):
@@ -195,7 +207,7 @@ func _run() -> void:
 	_check(game.boss_title.text == "The Other Prince" and moves.has(0) and moves.has(1), "Named boss performs royal slash and thrust")
 	_check(countered and whip_landed, "Copper guard counters and dark urumi hits beyond sword range")
 	rival.take_damage(rival.MAX_HEALTH, prince.position)
-	_check(forest.completed and game.mode == &"complete", "Defeating the rival completes the journey")
+	_check(not forest.completed and game.mode == &"playing" and not paused, "Defeating the rival lets the journey continue")
 	for failure in failures:
 		push_error(failure)
 	if failures.is_empty():

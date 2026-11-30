@@ -3,6 +3,7 @@ extends CharacterBody2D
 ## Feet are the origin. Physics matches the original 1280 x 720 game.
 
 signal health_changed(current: int, maximum: int)
+signal demonic_progress_changed(progress: float)
 signal stamina_changed(current: float, maximum: float)
 signal magic_changed(current: float, maximum: float)
 signal sword_equipped
@@ -27,9 +28,11 @@ const HEAL_MAGIC_COST: float = 40.0
 const HEAL_AMOUNT: int = 30
 const HEAL_CHANNEL_TIME: float = 0.9
 const HUNTER_ARROW_COST := 20.0
-const HUNTER_ROLL_STAMINA_COST := 30.0
+const ROLL_STAMINA_COST := 30.0
 const HUNTER_MAGIC_REGEN := 8.0
-const HUNTER_ROLL_DURATION := 0.42
+const ROLL_DURATION := {&"steel": 0.60, &"royal": 0.50, &"hunter": 0.42}
+const ROLL_SPEED := {&"steel": 240.0, &"royal": 340.0, &"hunter": 440.0}
+const ROLL_INVULNERABILITY := {&"steel": 0.15, &"royal": 0.28, &"hunter": 0.42}
 const HUNTER_ARROW_SCRIPT = preload("res://scripts/hunter_arrow.gd")
 const WATER_START_X := 9300.0
 const DRY_HALL_X := 16500.0
@@ -37,6 +40,9 @@ const HALL_APPROACH_X := DRY_HALL_X - 620.0
 const HALL_FLOOR_Y := 1040.0
 const WATERLINE_Y := 612.0
 const WATER_SURFACE_FEET := WATERLINE_Y + 62.0
+const SHALLOWS_Y := WATERLINE_Y + 38.0
+const SHALLOWS_START_X := 9490.0
+const SHALLOWS_END_X := 16400.0
 const WATER_FLOOR_FEET := 1070.0
 const SWIM_SPEED := 235.0
 const SWIM_ACCELERATION := 900.0
@@ -51,7 +57,11 @@ const ACTIVE_END: float = 0.24
 const COMBAT_VISUAL = preload("res://scripts/prince_combat_visual.gd")
 const CLIMB_VISUAL = preload("res://scripts/prince_climb_visual.gd")
 const CLIMB_SPEED: float = 180.0
+const ROPE_GRAB_REACH := Vector2(78.0, 64.0)
+const ROPE_GRAB_RESPONSE := 22.0
 const STEEL_UNARMED_SHEET = preload("res://assets/prince-steel-unarmed.png")
+const DEMONIC_TRANSITION_TIME := 24.0
+const DEMONIC_PALETTE = preload("res://shaders/other_prince.gdshader")
 
 @export var speed: float = 300.0
 @export var acceleration: float = 2000.0
@@ -75,6 +85,10 @@ var counter_attack := false
 var stance_flash_left := 0.0
 var god_mode: bool = false
 var health: int = MAX_HEALTH
+var demonic_form := false
+var demonic_progress := 0.0
+var demonic_elapsed := 0.0
+var demonic_palette := ShaderMaterial.new()
 var stamina: float = MAX_STAMINA
 var magic: float = 0.0
 var stamina_regen_left: float = 0.0
@@ -99,13 +113,22 @@ var next_attack_kind: StringName = &"slash"
 var chain_left: float = 0.0
 var attack_buffer_left: float = 0.0
 var hitstop_left: float = 0.0
+var roll_direction := 1.0
 var roll_left := 0.0
 var held_by: Node2D
 var in_water := false
+var has_naga_ring := false
+var drowned := false
 var swim_entry := 0.0
 var climb_ladder: ForestLadder
+var ladders: Array[ForestLadder] = []
 var is_climbing: bool = false
 var climb_visual: Node2D
+var ropes: Array[CastleRope] = []
+var swing_rope: CastleRope
+var rope_grab_offset := Vector2.ZERO
+var rope_grab_velocity := Vector2.ZERO
+var rope_release_left := 0.0
 var royal_unarmed: SpriteFrames
 var steel_unarmed: SpriteFrames
 
@@ -129,10 +152,20 @@ func _ready() -> void:
 	climb_visual = Node2D.new()
 	climb_visual.set_script(CLIMB_VISUAL)
 	add_child(climb_visual)
+	demonic_palette.shader = DEMONIC_PALETTE
+	demonic_palette.set_shader_parameter(&"detail_retention", 0.32)
+	animation.material = demonic_palette
+	combat_visual.art.material = demonic_palette
+	climb_visual.art.material = demonic_palette
 
 func _physics_process(delta: float) -> void:
 	if health <= 0:
 		return
+	if demonic_form:
+		demonic_elapsed = fmod(demonic_elapsed + delta, 3.0)
+		if demonic_progress < 1.0:
+			_set_demonic_progress(move_toward(demonic_progress, 1.0, delta / DEMONIC_TRANSITION_TIME))
+		queue_redraw()
 	if is_instance_valid(held_by):
 		invulnerable_left = maxf(0.0, invulnerable_left - delta)
 		velocity = Vector2.ZERO
@@ -158,32 +191,54 @@ func _physics_process(delta: float) -> void:
 	attack_buffer_left = maxf(0.0, attack_buffer_left - delta)
 	if stance == &"hunter":
 		_set_magic(magic + HUNTER_MAGIC_REGEN * delta)
-		if Input.is_action_just_pressed("heal"):
-			roll()
 	roll_left = maxf(0.0, roll_left - delta)
+	if Input.is_action_just_pressed("roll"):
+		roll()
 	_regenerate_stamina(delta)
 	heal_flash_left = maxf(0.0, heal_flash_left - delta)
 	queue_redraw()
 	combat_visual.tick(delta, velocity.x * (0.6 if stance == &"steel" else 1.0))
+	var hall_blend := smoothstep(HALL_APPROACH_X, DRY_HALL_X, position.x)
+	var over_river := position.x >= WATER_START_X and position.x < DRY_HALL_X
+	if over_river and position.y >= SHALLOWS_Y - 8.0 and not has_naga_ring:
+		drowned = true
+		health = 0
+		_cancel_healing()
+		_stop_climbing()
+		reset_rope_swing()
+		health_changed.emit(health, MAX_HEALTH)
+		_die()
+		return
 	if _process_healing(delta):
 		return
-	var hall_blend := smoothstep(HALL_APPROACH_X, DRY_HALL_X, position.x)
-	var submerged := position.x >= WATER_START_X and position.x < DRY_HALL_X and position.y >= WATER_SURFACE_FEET - (12.0 if in_water else 0.0)
+	# The bank is the surface entrance. The hall opens back into the deep
+	# passage below the shelf for players returning from the palace.
+	var on_dive_bank := position.x < SHALLOWS_START_X and is_on_floor() and get_floor_normal().x > 0.0
+	var below_shelf_at_hall := position.x >= HALL_APPROACH_X and position.y >= HALL_FLOOR_Y - 48.0
+	var submerged := has_naga_ring and over_river and (in_water or on_dive_bank or below_shelf_at_hall) and position.y >= WATER_SURFACE_FEET - (12.0 if in_water else 0.0)
 	if hall_blend > 0.5 and is_on_floor():
 		submerged = false
 	if submerged != in_water:
 		in_water = submerged
 		floor_snap_length = 0.0 if in_water else 6.0
 		if in_water:
+			_stop_climbing()
+			reset_rope_swing()
 			swim_entry = 0.0
 			buffer_left = 0.0
 			coyote_left = 0.0
 	if in_water:
 		_process_swimming(delta, hall_blend)
 		return
+	rope_release_left = maxf(0.0, rope_release_left - delta)
+	if swing_rope:
+		_process_rope_swing(delta)
+		return
 	if _process_climbing(delta):
 		return
 	var grounded := is_on_floor() and is_zero_approx(slide_direction)
+	if grounded:
+		rope_release_left = 0.0
 	coyote_left = coyote_time if grounded else maxf(0.0, coyote_left - delta)
 	buffer_left = maxf(0.0, buffer_left - delta)
 	landing_left = maxf(0.0, landing_left - delta)
@@ -191,16 +246,19 @@ func _physics_process(delta: float) -> void:
 		buffer_left = jump_buffer
 	var direction := Input.get_axis("move_left", "move_right")
 	if knockback_left <= 0.0:
-		var wading := smoothstep(WATERLINE_Y, WATER_SURFACE_FEET, position.y) if position.x >= WATER_START_X and position.x < DRY_HALL_X else 0.0
+		var wading := smoothstep(WATERLINE_Y, SHALLOWS_Y, position.y) if over_river else 0.0
 		wading *= 1.0 - hall_blend
 		var movement_scale := 0.35 if swing_left > 0.0 and grounded else 1.0
-		velocity.x = move_toward(velocity.x, direction * lerpf(speed, SWIM_SPEED, wading) * movement_scale, (acceleration if direction else drag) * delta)
+		var steering := acceleration if direction else drag
+		if rope_release_left > 0.0:
+			steering = 560.0 if direction * velocity.x < 0.0 else 110.0
+		velocity.x = move_toward(velocity.x, direction * lerpf(speed, SWIM_SPEED, wading) * movement_scale, steering * delta)
 		if _is_striking() and grounded:
 			velocity.x = facing * (100.0 if attack_kind == &"thrust" else 45.0) + direction * 60.0
 		if hitstop_left > 0.0 and grounded:
 			velocity.x = 0.0
 	if roll_left > 0.0:
-		velocity.x = facing * 440.0
+		velocity.x = roll_direction * float(ROLL_SPEED[stance])
 	if not is_zero_approx(slide_direction):
 		velocity.x = slide_direction * maxf(absf(velocity.x), rock_slide_speed)
 	if absf(direction) > 0.01 and swing_left <= 0.0 and roll_left <= 0.0:
@@ -212,9 +270,11 @@ func _physics_process(delta: float) -> void:
 		buffer_left = 0.0
 		coyote_left = 0.0
 		landing_left = 0.0
-	if Input.is_action_just_released("jump") and velocity.y < -260.0:
+	if Input.is_action_just_released("jump") and velocity.y < -260.0 and rope_release_left <= 0.0:
 		velocity.y = -260.0
 	move_and_slide()
+	if _try_grab_rope():
+		return
 	if Input.is_action_just_pressed("attack"):
 		if not attack() and stance == &"royal" and has_sword and cooldown_left <= 0.14 and stamina > 0.0:
 			attack_buffer_left = 0.18
@@ -263,7 +323,7 @@ func _process_swimming(delta: float, hall_blend: float) -> void:
 		target.y = lerpf(target.y, 420.0, hall_blend)
 		velocity = velocity.lerp(target, 1.0 - exp(-SWIM_ACCELERATION / SWIM_SPEED * delta))
 	if roll_left > 0.0:
-		velocity = Vector2(facing * 440.0, 0.0)
+		velocity = Vector2(roll_direction * float(ROLL_SPEED[stance]), 0.0)
 	move_and_slide()
 	var swim_floor := lerpf(WATER_FLOOR_FEET, HALL_FLOOR_Y, hall_blend)
 	if position.y > swim_floor:
@@ -326,7 +386,7 @@ func equip_amulet() -> void:
 	amulet_equipped.emit()
 
 func set_stance(next: StringName, animate: bool = true) -> void:
-	if is_instance_valid(held_by) or next == stance or next not in [&"royal", &"steel", &"hunter"]:
+	if is_instance_valid(held_by) or (roll_left > 0.0 and animate) or next == stance or next not in [&"royal", &"steel", &"hunter"]:
 		return
 	stance = next
 	roll_left = 0.0
@@ -355,10 +415,10 @@ func set_stance(next: StringName, animate: bool = true) -> void:
 	queue_redraw()
 
 func attack() -> bool:
-	if is_instance_valid(held_by) or not has_sword or health <= 0 or get_tree().paused or is_climbing or is_healing or is_resting:
+	if is_instance_valid(held_by) or roll_left > 0.0 or swing_rope or not has_sword or health <= 0 or get_tree().paused or is_climbing or is_healing or is_resting:
 		return false
 	if stance == &"hunter":
-		if cooldown_left > 0.0 or roll_left > 0.0 or magic < HUNTER_ARROW_COST:
+		if cooldown_left > 0.0 or magic < HUNTER_ARROW_COST:
 			return false
 		_set_magic(magic - HUNTER_ARROW_COST)
 		cooldown_left = 0.38
@@ -400,12 +460,18 @@ func attack() -> bool:
 	return true
 
 func roll() -> bool:
-	if is_instance_valid(held_by) or stance != &"hunter" or stamina < HUNTER_ROLL_STAMINA_COST or roll_left > 0.0 or is_resting or is_climbing or is_healing or health <= 0 or get_tree().paused:
+	if is_instance_valid(held_by) or swing_rope or knockback_left > 0.0 or stamina < ROLL_STAMINA_COST or roll_left > 0.0 or is_resting or is_climbing or is_healing or health <= 0 or get_tree().paused:
 		return false
-	_set_stamina(stamina - HUNTER_ROLL_STAMINA_COST)
+	_set_stamina(stamina - ROLL_STAMINA_COST)
 	stamina_regen_left = STAMINA_REGEN_DELAY
-	roll_left = HUNTER_ROLL_DURATION
-	invulnerable_left = maxf(invulnerable_left, HUNTER_ROLL_DURATION)
+	var input_direction := Input.get_axis("move_left", "move_right")
+	if absf(input_direction) > 0.01:
+		facing = signf(input_direction)
+		animation.flip_h = facing < 0.0
+	roll_direction = facing
+	counter_window_left = 0.0
+	roll_left = ROLL_DURATION[stance]
+	invulnerable_left = maxf(invulnerable_left, ROLL_INVULNERABILITY[stance])
 	swing_left = 0.0
 	attack_buffer_left = 0.0
 	stance_flash_left = 0.24
@@ -472,6 +538,7 @@ func take_damage(amount: int, source: Vector2, attacker: Node2D = null) -> bool:
 		attacker.take_damage(attacker.health if god_mode else COUNTER_DAMAGE, global_position)
 		_add_magic(MAGIC_PER_HIT)
 		combat_visual.add_impact(attacker.global_position + Vector2(0, -42))
+		combat_visual.add_impact(global_position + Vector2(36.0 * facing, -48.0), true)
 		stance_flash_left = 0.35
 		sound_requested.emit(&"counter")
 		return true
@@ -486,9 +553,11 @@ func take_damage(amount: int, source: Vector2, attacker: Node2D = null) -> bool:
 	counter_window_left = 0.0
 	var reduced_damage := maxi(1, ceili(amount * (100.0 - defense) / 100.0))
 	health = maxi(0, health - reduced_damage)
+	roll_left = 0.0
 	sound_requested.emit(&"hurt")
 	_cancel_healing()
 	_stop_climbing()
+	reset_rope_swing()
 	invulnerable_left = 1.0
 	knockback_left = 0.18
 	# A hit breaks the action instead of leaving a rigid attack pose on recoil.
@@ -501,13 +570,30 @@ func take_damage(amount: int, source: Vector2, attacker: Node2D = null) -> bool:
 	health_changed.emit(health, MAX_HEALTH)
 	_update_combat_visuals()
 	if health == 0:
-		velocity = Vector2.ZERO
-		swing_left = 0.0
-		animation.modulate = Color("ad8275")
-		combat_visual.art.modulate = Color("ad8275")
-		animation.pause()
-		died.emit()
+		_die()
 	return true
+
+func _die() -> void:
+	velocity = Vector2.ZERO
+	swing_left = 0.0
+	animation.modulate = Color("ad8275")
+	combat_visual.art.modulate = Color("ad8275")
+	animation.pause()
+	died.emit()
+
+func set_demonic_form(enabled: bool) -> void:
+	if demonic_form == enabled:
+		return
+	demonic_form = enabled
+	demonic_elapsed = 0.0
+	if not enabled:
+		_set_demonic_progress(0.0)
+	queue_redraw()
+
+func _set_demonic_progress(progress: float) -> void:
+	demonic_progress = progress
+	demonic_palette.set_shader_parameter(&"corruption", progress)
+	demonic_progress_changed.emit(progress)
 
 func _update_combat_visuals() -> void:
 	var tint := Color(1.0, 0.65, 0.5, 0.55) if invulnerable_left > 0.0 and fmod(invulnerable_left, 0.16) > 0.08 else Color.WHITE
@@ -516,6 +602,21 @@ func _update_combat_visuals() -> void:
 	if is_healing:
 		tint = Color(0.68, 0.92, 1.0)
 	animation.modulate = tint
+	animation.rotation = 0.0
+	animation.scale = Vector2.ONE
+	if roll_left > 0.0:
+		var progress := 1.0 - roll_left / float(ROLL_DURATION[stance])
+		animation.hide()
+		if stance == &"hunter":
+			combat_visual.show_hunter(&"roll", progress, facing, tint, &"", false)
+		else:
+			combat_visual.show_roll(progress, facing, tint)
+		return
+	if swing_rope:
+		animation.hide()
+		combat_visual.hide_pose()
+		climb_visual.show_rope(facing, swing_rope.angular_speed * 0.06, tint)
+		return
 	if in_water:
 		animation.hide()
 		var weapon: StringName = &""
@@ -527,7 +628,10 @@ func _update_combat_visuals() -> void:
 		combat_visual.show_swim(stance, facing, velocity, tint, swim_entry, has_sword, weapon, progress)
 		return
 	if is_healing:
-		if has_sword:
+		if stance == &"hunter":
+			animation.hide()
+			combat_visual.show_hunter(&"idle", 0.0, facing, tint, &"idle", false)
+		elif has_sword:
 			animation.hide()
 			combat_visual.show_guard(attack_kind, facing, tint)
 		else:
@@ -539,8 +643,8 @@ func _update_combat_visuals() -> void:
 	if has_sword:
 		animation.hide()
 		if stance == &"hunter":
-			var hunter_action: StringName = &"roll" if roll_left > 0.0 else &"fire" if swing_left > 0.0 else &"idle"
-			var progress := 1.0 - roll_left / HUNTER_ROLL_DURATION if roll_left > 0.0 else 1.0 - swing_left / 0.30 if swing_left > 0.0 else 0.0
+			var hunter_action: StringName = &"fire" if swing_left > 0.0 else &"idle"
+			var progress := 1.0 - swing_left / 0.30 if swing_left > 0.0 else 0.0
 			combat_visual.show_hunter(hunter_action, progress, facing, tint, animation.animation, absf(velocity.x) > 15.0)
 			return
 		if swing_left > 0.0:
@@ -568,9 +672,11 @@ func reset_to(start: Vector2) -> void:
 	held_by = null
 	stop_resting()
 	_stop_climbing()
+	reset_rope_swing()
 	set_stance(&"royal", false)
 	position = start
 	in_water = false
+	drowned = false
 	floor_snap_length = 6.0
 	velocity = Vector2.ZERO
 	coyote_left = 0.0
@@ -612,6 +718,7 @@ func reset_to(start: Vector2) -> void:
 func begin_resting(at: Vector2, texture: Texture2D) -> void:
 	_cancel_healing()
 	_stop_climbing()
+	reset_rope_swing()
 	position = at
 	velocity = Vector2.ZERO
 	swing_left = 0.0
@@ -631,6 +738,7 @@ func begin_resting(at: Vector2, texture: Texture2D) -> void:
 		rest_art = Sprite2D.new()
 		rest_art.name = "RestingArt"
 		rest_art.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		rest_art.material = demonic_palette
 		add_child(rest_art)
 	rest_art.texture = texture
 	var bounds := texture.get_image().get_used_rect()
@@ -699,7 +807,7 @@ func _process_healing(delta: float) -> bool:
 			healing_elapsed = 0.0
 			_update_combat_visuals()
 		return true
-	if stance != &"hunter" and Input.is_action_pressed("heal") and has_amulet and health < MAX_HEALTH and magic >= HEAL_MAGIC_COST and is_on_floor() and swing_left <= 0.0 and knockback_left <= 0.0 and not is_climbing:
+	if roll_left <= 0.0 and Input.is_action_pressed("heal") and has_amulet and health < MAX_HEALTH and magic >= HEAL_MAGIC_COST and is_on_floor() and swing_left <= 0.0 and knockback_left <= 0.0 and not is_climbing:
 		is_healing = true
 		healing_elapsed = 0.0
 		velocity = Vector2.ZERO
@@ -716,6 +824,8 @@ func _cancel_healing() -> void:
 	queue_redraw()
 
 func _draw() -> void:
+	if demonic_form and health > 0:
+		_draw_demonic_aura()
 	if stance_flash_left > 0.0:
 		var light := Color(0.48, 1.0, 0.59) if stance == &"hunter" else Color(0.72, 0.87, 1.0) if stance == &"steel" else Color(1.0, 0.77, 0.28)
 		var progress := 1.0 - stance_flash_left / 0.6
@@ -736,32 +846,120 @@ func _draw() -> void:
 		var mote := center + Vector2(cos(angle), sin(angle)) * (28.0 + float(i % 2) * 17.0)
 		draw_circle(mote, 2.5 + progress * 1.5, Color(0.63, 0.94, 1.0, alpha))
 
-func _process_climbing(delta: float) -> bool:
-	if climb_ladder == null or not climb_ladder.ready_for_climb():
-		if is_climbing:
-			_stop_climbing()
+func _draw_demonic_aura() -> void:
+	var strength := lerpf(0.2, 1.0, demonic_progress)
+	var center := Vector2(0, -48 if in_water or is_resting else -60)
+	draw_set_transform(center, 0.0, Vector2(0.8, 0.9) * lerpf(0.8, 1.35, demonic_progress))
+	for radius in range(47, 67, 4):
+		draw_circle(Vector2.ZERO, radius, Color(0.68, 0.015, 0.075, 0.06 * strength), true, -1.0, true)
+	draw_set_transform(Vector2.ZERO)
+	for i in range(10):
+		var progress := fposmod(demonic_elapsed / 1.5 + i * 0.37, 1.0)
+		var side := -1.0 if i % 2 == 0 else 1.0
+		var drift := Vector2(side * (20.0 + (10.0 + i * 2.0) * sin(progress * PI)), 52.0 - (105.0 + 36.0 * strength) * progress)
+		var alpha := strength * sin(progress * PI) * (0.75 if i < 4 else demonic_progress)
+		draw_circle(center + drift, 1.0 + strength + 0.8 * progress, Color(1.0, 0.17, 0.23, alpha), true, -1.0, true)
+
+func _try_grab_rope() -> bool:
+	if is_on_floor() or knockback_left > 0.0 or rope_release_left > 0.0:
 		return false
+	for rope in ropes:
+		if rope.occupied:
+			continue
+		var hand_offset := CastleRope.GRIP_OFFSET * Vector2(rope.crossing_direction, 1.0)
+		var hand := global_position + hand_offset
+		var distance := rope.nearest_grip_distance(hand)
+		var to_grip := rope.point_at(distance) - hand
+		if (to_grip / ROPE_GRAB_REACH).length_squared() > 1.0 or test_move(global_transform, to_grip):
+			continue
+		swing_rope = rope
+		rope_grab_offset = -to_grip
+		facing = rope.crossing_direction
+		animation.flip_h = facing < 0.0
+		rope.catch_rider(velocity, distance)
+		rope_grab_velocity = velocity - rope.grip_velocity()
+		swing_left = 0.0
+		attack_buffer_left = 0.0
+		counter_window_left = 0.0
+		roll_left = 0.0
+		coyote_left = 0.0
+		buffer_left = 0.0
+		velocity = Vector2.ZERO
+		$Shadow.hide()
+		_update_combat_visuals()
+		return true
+	return false
+
+func _process_rope_swing(delta: float) -> void:
+	var direction := Input.get_axis("move_left", "move_right")
+	if Input.is_action_just_pressed("jump"):
+		var launch := swing_rope.grip_velocity()
+		var push := direction if direction else facing
+		# At the crest the tangent slows to zero. Give a well-timed dismount
+		# enough push and lift to carry across the landing.
+		var crest := smoothstep(swing_rope.swing_arc() * 0.32, swing_rope.swing_arc(), swing_rope.angle * signf(push))
+		launch.x = clampf(launch.x + push * lerpf(155.0, 345.0, crest), -550.0, 550.0)
+		launch.y = clampf(minf(launch.y, 0.0) - 430.0, -700.0, -430.0)
+		_release_rope(launch)
+		return
+
+	swing_rope.climb(Input.get_axis("move_up", "move_down"), delta)
+	swing_rope.advance(direction, 0.30, delta)
+	# A critically damped catch starts at the incoming jump velocity.
+	var correction := rope_grab_velocity + ROPE_GRAB_RESPONSE * rope_grab_offset
+	var decay := exp(-ROPE_GRAB_RESPONSE * delta)
+	rope_grab_offset = (rope_grab_offset + correction * delta) * decay
+	rope_grab_velocity = (rope_grab_velocity - ROPE_GRAB_RESPONSE * correction * delta) * decay
+	var feet := swing_rope.point_at(swing_rope.grip_distance) - CastleRope.GRIP_OFFSET * Vector2(facing, 1.0)
+	var motion := feet + rope_grab_offset - global_position
+	var collision := move_and_collide(motion)
+	if collision:
+		_release_rope((motion / delta).slide(collision.get_normal()))
+		return
+	_update_combat_visuals()
+
+func _release_rope(launch: Vector2) -> void:
+	swing_rope.occupied = false
+	swing_rope = null
+	rope_grab_offset = Vector2.ZERO
+	climb_visual.hide()
+	rope_release_left = 0.65
+	velocity = launch
+	animation.play(&"rise" if launch.y < 0.0 else &"fall")
+	_update_combat_visuals()
+
+func reset_rope_swing() -> void:
+	if swing_rope:
+		swing_rope.occupied = false
+		swing_rope = null
+		climb_visual.hide()
+	rope_grab_offset = Vector2.ZERO
+	rope_release_left = 0.0
+
+func _process_climbing(delta: float) -> bool:
 	var vertical := Input.get_axis("move_up", "move_down")
-	if is_climbing:
-		if Input.is_action_just_pressed("jump"):
-			_stop_climbing()
-			velocity.y = jump_velocity
-			buffer_left = 0.0
+	if not is_climbing:
+		climb_ladder = _ladder_at_player(vertical)
+		if climb_ladder == null:
 			return false
-	elif absf(vertical) > 0.1 and absf(global_position.x - climb_ladder.global_position.x) < 32.0 and position.y >= ForestLadder.TOP_Y - 4.0 and position.y <= ForestLadder.BOTTOM_Y + 4.0 and ((vertical < 0.0 and position.y > ForestLadder.TOP_Y + 4.0) or (vertical > 0.0 and position.y < ForestLadder.BOTTOM_Y - 4.0)):
 		is_climbing = true
 		collision_mask = 1
 		velocity = Vector2.ZERO
 		swing_left = 0.0
 		attack_buffer_left = 0.0
-	else:
+	if Input.is_action_just_pressed("jump"):
+		_stop_climbing()
+		velocity.y = jump_velocity
+		buffer_left = 0.0
 		return false
-	position.x = move_toward(position.x, climb_ladder.position.x, 600.0 * delta)
-	position.y = clampf(position.y + vertical * CLIMB_SPEED * delta, ForestLadder.TOP_Y, ForestLadder.BOTTOM_Y)
+	var top := climb_ladder.global_position.y
+	var bottom := top + climb_ladder.height
+	global_position.x = move_toward(global_position.x, climb_ladder.global_position.x, 600.0 * delta)
+	global_position.y = clampf(global_position.y + vertical * CLIMB_SPEED * delta, top, bottom)
 	velocity = Vector2.ZERO
 	coyote_left = 0.0
 	buffer_left = 0.0
-	if (vertical < -0.1 and position.y <= ForestLadder.TOP_Y) or (vertical > 0.1 and position.y >= ForestLadder.BOTTOM_Y):
+	if (vertical < -0.1 and global_position.y <= top) or (vertical > 0.1 and global_position.y >= bottom):
 		# Start just above the one-way platform so normal physics can land on it.
 		position.y -= 1.0
 		_stop_climbing()
@@ -774,8 +972,22 @@ func _process_climbing(delta: float) -> bool:
 	$Shadow.hide()
 	return true
 
+func _ladder_at_player(vertical: float) -> ForestLadder:
+	if absf(vertical) <= 0.1:
+		return null
+	for ladder in ladders:
+		var offset := global_position - ladder.global_position
+		if not ladder.ready_for_climb() or absf(offset.x) >= 32.0:
+			continue
+		if vertical < 0.0 and offset.y > 4.0 and offset.y <= ladder.height + 4.0:
+			return ladder
+		if vertical > 0.0 and offset.y >= -4.0 and offset.y < ladder.height - 4.0:
+			return ladder
+	return null
+
 func _stop_climbing() -> void:
 	is_climbing = false
+	climb_ladder = null
 	collision_mask = 9
 	if climb_visual:
 		climb_visual.hide()

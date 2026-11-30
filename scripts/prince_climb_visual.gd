@@ -49,6 +49,10 @@ func _make_frames(sheet: Texture2D) -> Array[AtlasTexture]:
 	return result
 
 func show_climb(vertical: float, delta: float) -> void:
+	art.flip_h = false
+	art.modulate = Color.WHITE
+	art.position = Vector2.ZERO
+	art.rotation = 0.0
 	if absf(vertical) > 0.1:
 		if signf(vertical) != direction:
 			traveled = 0.0
@@ -57,4 +61,14 @@ func show_climb(vertical: float, delta: float) -> void:
 	pose_frame = int(traveled / 22.0) % 4 + (4 if direction > 0.0 else 0)
 	art.texture = frames[pose_frame]
 	art.offset = Vector2(-frames[pose_frame].region.size.x * 0.5, -FEET_BASELINE)
+	show()
+
+func show_rope(facing: float, lean: float, tint: Color) -> void:
+	art.texture = frames[2]
+	art.flip_h = facing < 0.0
+	art.offset = Vector2(-frames[2].region.size.x * 0.5, -FEET_BASELINE)
+	art.modulate = tint
+	var hand := CastleRope.GRIP_OFFSET * Vector2(facing, 1.0)
+	art.rotation = lean
+	art.position = hand - hand.rotated(lean)
 	show()

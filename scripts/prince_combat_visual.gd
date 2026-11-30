@@ -7,6 +7,8 @@ const RUN_SHEET = preload("res://assets/prince-armed-run-v2.png")
 const STEEL_SHEET = preload("res://assets/prince-steel-combat.png")
 const STEEL_LOCOMOTION_SHEET = preload("res://assets/prince-steel-locomotion.png")
 const STEEL_WALK_SHEET = preload("res://assets/prince-steel-walk.png")
+const ROYAL_ROLL_SHEET = preload("res://assets/prince-royal-roll.png")
+const STEEL_ROLL_SHEET = preload("res://assets/prince-steel-roll.png")
 const HUNTER_SHEET = preload("res://assets/prince-hunter-sheet.png")
 const ROYAL_SWIM_SHEET = preload("res://assets/prince-royal-swim.png")
 const STEEL_SWIM_SHEET = preload("res://assets/prince-steel-swim.png")
@@ -41,6 +43,8 @@ var steel_locomotion_frames: Array[AtlasTexture] = []
 var steel_walk_frames: Array[AtlasTexture] = []
 var steel_equipped := false
 var hunter_equipped := false
+var royal_roll_frames: Array[AtlasTexture] = []
+var steel_roll_frames: Array[AtlasTexture] = []
 var hunter_frames: Array[AtlasTexture] = []
 var royal_swim_frames: Array[AtlasTexture] = []
 var steel_swim_frames: Array[AtlasTexture] = []
@@ -78,6 +82,8 @@ func _ready() -> void:
 	steel_frames = _atlas_frames(STEEL_SHEET)
 	steel_locomotion_frames = _atlas_frames(STEEL_LOCOMOTION_SHEET)
 	steel_walk_frames = _atlas_frames(STEEL_WALK_SHEET, 2)
+	royal_roll_frames = _atlas_frames(ROYAL_ROLL_SHEET, 1)
+	steel_roll_frames = _atlas_frames(STEEL_ROLL_SHEET, 1)
 	hunter_frames = _atlas_frames(HUNTER_SHEET)
 	royal_swim_frames = _atlas_frames(ROYAL_SWIM_SHEET, 2)
 	steel_swim_frames = _atlas_frames(STEEL_SWIM_SHEET, 2)
@@ -117,6 +123,23 @@ func set_hunter(enabled: bool) -> void:
 		frames = steel_frames
 	else:
 		frames = royal_frames
+
+func show_roll(progress: float, direction: float, tint: Color) -> void:
+	var roll_frames := steel_roll_frames if steel_equipped else royal_roll_frames
+	pose_set = &"roll"
+	pose_frame = mini(3, int(progress * 4.0))
+	facing = direction
+	art.texture = roll_frames[pose_frame]
+	var cell := roll_frames[pose_frame].region.size
+	var baselines := [547.0, 555.0, 554.0, 548.0] if steel_equipped else [559.0, 559.0, 561.0, 561.0]
+	art.offset = Vector2(-cell.x / 2.0, -baselines[pose_frame])
+	art.position = Vector2.ZERO
+	art.scale = Vector2.ONE * (136.0 / cell.x)
+	art.rotation = 0.0
+	art.flip_h = direction < 0.0
+	art.modulate = tint
+	art.show()
+	show()
 
 func show_hunter(action: StringName, progress: float, direction: float, tint: Color, state: StringName, moving: bool) -> void:
 	var index := 0
@@ -283,8 +306,8 @@ func blade_segment() -> PackedVector2Array:
 	tip.x *= facing
 	return PackedVector2Array([grip, tip])
 
-func add_impact(at: Vector2) -> void:
-	impacts.append({"at": at, "age": 0.0})
+func add_impact(at: Vector2, counter_spark: bool = false) -> void:
+	impacts.append({"at": at, "age": 0.0, "counter_spark": counter_spark})
 
 func hide_pose() -> void:
 	art.hide()
@@ -326,6 +349,14 @@ func _draw() -> void:
 	for impact in impacts:
 		var progress: float = impact.age / 0.16
 		var center := to_local(impact.at)
+		if impact.counter_spark:
+			var fade := 1.0 - progress
+			draw_circle(center, 3.0 * fade, Color(0.94, 0.99, 1.0, fade))
+			for i in range(4):
+				var ray := Vector2.from_angle(i * TAU / 4.0 - 0.55)
+				var tip := center + ray * (7.0 + 12.0 * progress)
+				draw_line(tip - ray * (6.0 * fade), tip, Color(0.68, 0.87, 1.0, fade), 1.8, true)
+			continue
 		for i in range(6):
 			var ray := Vector2.from_angle(i * TAU / 6.0 + 0.35)
 			draw_line(center + ray * (3 + progress * 12), center + ray * (8 + progress * 24), Color(1.0, 0.88, 0.58, 1.0 - progress), 2.0 * (1.0 - progress) + 0.5, true)

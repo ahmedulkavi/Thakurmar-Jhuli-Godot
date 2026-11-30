@@ -168,8 +168,16 @@ func _run() -> void:
 	await _frames(2)
 	_check(arena.active and boss.active, "Controller RB re-enters after retry")
 	boss.take_damage(100, prince.global_position)
-	await _frames(105)
-	_check(arena.beaten and game.mode == &"playing" and not paused and forest.get_node_or_null("ShakchunniEssence") != null, "Defeating boss drops Essence of Shakchunni and play continues")
+	_check(arena.beaten and forest.has_shakchunni_essence and game.mode == &"item_reveal" and paused and forest.get_node_or_null("ShakchunniEssence") == null, "Defeating boss automatically collects its essence and opens the pickup presentation")
+	game.restart_journey()
+	await _frames(4)
+	_check(arena.beaten and boss.health == 0 and arena.gate_collision.disabled and arena.exit_collision.disabled and forest.has_shakchunni_essence, "Manual restart preserves boss defeat, open gates, and reward")
+	prince.invulnerable_left = 0.0
+	prince.take_damage(1000, prince.global_position + Vector2.RIGHT * 100)
+	_check(game.mode == &"defeated", "Player can die after boss victory")
+	game.restart_journey()
+	await _frames(4)
+	_check(arena.beaten and boss.health == 0 and forest.has_shakchunni_essence, "Death retry preserves boss defeat and reward")
 	for failure in failures:
 		push_error(failure)
 	if failures.is_empty():

@@ -8,7 +8,9 @@ signal essence_discovered
 signal essence_collected
 signal shakchunni_essence_collected
 
-const WORLD_WIDTH: float = preload("res://scripts/underwater_kingdom.gd").WORLD_END
+const CASTLE_STAGE = preload("res://scripts/castle_stage.gd")
+const RUINS_STAGE = preload("res://scripts/river_ruins.gd")
+const WORLD_WIDTH: float = CASTLE_STAGE.END_X
 const FOREST_FLOOR_END: float = 9150.0
 const GROUND_Y: float = 586.0
 const START := Vector2(170.0, GROUND_Y)
@@ -27,11 +29,12 @@ const STEEL_RESTING_ARMED = preload("res://assets/prince-steel-resting.png")
 const STEEL_RESTING_UNARMED = preload("res://assets/prince-steel-resting-unarmed.png")
 const HUNTER_RESTING = preload("res://assets/prince-hunter-resting.png")
 const FOUNTAIN_WATER = preload("res://scripts/fountain_water.gd")
+const FOUNTAIN_DECAY = preload("res://shaders/fountain_decay.gdshader")
 const DISTANT_LEAVES = preload("res://scripts/distant_leaves.gd")
 const ESSENCE_DROP = preload("res://scripts/essence_drop.gd")
 const BOSS_ARENA = preload("res://scripts/boss_arena.gd")
-const BOSS_ESSENCE_DROP = preload("res://scripts/shakchunni_essence_drop.gd")
 const UNDERWATER_KINGDOM = preload("res://scripts/underwater_kingdom.gd")
+const DEMONIC_VICTORY_THRESHOLD := 0.33
 # Pixel bounds of the mossy walking surface, below the decorative foliage.
 # Map both the art and collision from the same source-image coordinates.
 const ISLAND_DECK := Rect2(70, 270, 1570, 70)
@@ -52,10 +55,14 @@ var beyond_platforms: Array[StaticBody2D] = []
 var ladder: ForestLadder
 var boss_arena: Node2D
 var underwater: Node2D
+var castle: CASTLE_STAGE
+var ruins: RUINS_STAGE
 var fountain: Node2D
 var fountain_prompt: Label
 const PALACE_FOUNTAIN := Vector2(16900, ForestPrince.HALL_FLOOR_Y)
 var palace_fountain: Node2D
+var castle_fountain: Node2D
+var fountain_palette: ShaderMaterial
 var checkpoint := Vector2(FOUNTAIN_X, GROUND_Y)
 var checkpoint_active := false
 var essence := 0
@@ -83,6 +90,7 @@ func _ready() -> void:
 	$Ground.region_rect.size.x = FOREST_FLOOR_END / $Ground.scale.x
 	camera.limit_right = int(WORLD_WIDTH)
 	camera.limit_bottom = 1400
+	camera.limit_top = int(CASTLE_STAGE.CAMERA_TOP)
 	$Goal.monitoring = false
 	$Goal.hide()
 	_build_platforms()
@@ -97,6 +105,11 @@ func _ready() -> void:
 	palace_fountain.name = "PalaceFountain"
 	palace_fountain.position = PALACE_FOUNTAIN
 	add_child(palace_fountain)
+	castle_fountain = fountain.duplicate()
+	castle_fountain.name = "CastleFountain"
+	castle_fountain.position = CASTLE_STAGE.FOUNTAIN
+	add_child(castle_fountain)
+	player.demonic_progress_changed.connect(_update_fountains)
 	boss_arena = Node2D.new()
 	boss_arena.set_script(BOSS_ARENA)
 	boss_arena.player = player
@@ -107,9 +120,19 @@ func _ready() -> void:
 	underwater.player = player
 	add_child(underwater)
 	underwater.enemy_defeated.connect(_on_enemy_defeated)
-	underwater.boss.defeated.connect(func() -> void:
-		completed = true
-		journey_complete.emit())
+	castle = CASTLE_STAGE.new()
+	castle.player = player
+	add_child(castle)
+	castle.enemy_defeated.connect(_on_enemy_defeated)
+	ruins = RUINS_STAGE.new()
+	ruins.player = player
+	add_child(ruins)
+	ruins.enemy_defeated.connect(_on_enemy_defeated)
+	underwater.boss.defeated.connect(_on_other_prince_defeated)
+	underwater.boss.encounter_reset.connect(func() -> void:
+		castle.set_open(false)
+		ruins.set_castle_available(false)
+	)
 	reset_journey()
 	_animate_atmosphere()
 
@@ -122,15 +145,59 @@ func _process(_delta: float) -> void:
 		target_y = lerpf(target_y, maxf(target_y, player.position.y - 95.0), descent)
 	var hall_blend := smoothstep(ForestPrince.HALL_APPROACH_X, ForestPrince.DRY_HALL_X, player.position.x)
 	camera.position.y = lerpf(minf(target_y, 1040.0), ForestPrince.HALL_FLOOR_Y - 275.0, hall_blend)
+	if underwater.boss.health == 0:
+		var doorway_blend := smoothstep(CASTLE_STAGE.START_X - CASTLE_STAGE.ENTRANCE_OVERLAP, CASTLE_STAGE.START_X + 400.0, player.position.x)
+		var height := CASTLE_STAGE.FLOOR_Y - player.position.y
+		var climb_blend := smoothstep(90.0, 310.0, height) if player.position.x >= CASTLE_STAGE.START_X else 0.0
+		var castle_blend := maxf(doorway_blend, climb_blend)
+		var castle_x := clampf(player.position.x, CASTLE_STAGE.START_X + 640.0, WORLD_WIDTH - 640.0)
+		var summit_blend := smoothstep(CASTLE_STAGE.HEIGHT - 350.0, CASTLE_STAGE.HEIGHT, height)
+		camera.position.x = lerpf(camera.position.x, castle_x, castle_blend)
+		camera.position.y = lerpf(camera.position.y, player.position.y - lerpf(180.0, 230.0, summit_blend), castle_blend)
+	if ruins.tracks_player():
+		var surface_blend := 1.0 - smoothstep(535.0, ForestPrince.WATERLINE_Y, player.position.y)
+		surface_blend *= smoothstep(RUINS_STAGE.DECKS[0].x, RUINS_STAGE.DECKS[1].x, player.position.x)
+		var east_blend := smoothstep(RUINS_STAGE.EAST_DOOR.x - 440.0, RUINS_STAGE.EAST_DOOR.x, player.position.x)
+		var ruins_x := player.position.x + lerpf(120.0, -180.0, east_blend)
+		var ruins_y := maxf(player.position.y - 125.0, minf(260.0, player.position.y + 85.0))
+		camera.position.x = lerpf(camera.position.x, ruins_x, surface_blend)
+		camera.position.y = lerpf(camera.position.y, ruins_y, surface_blend)
 	if fountain_prompt:
 		fountain_prompt.visible = not player.is_resting and _near_fountain(fountain.position)
 		var palace_prompt := palace_fountain.get_node("Prompt") as Label
 		palace_prompt.visible = not player.is_resting and _near_fountain(PALACE_FOUNTAIN)
 		palace_prompt.text = "E / RB  REST"
 		fountain_prompt.text = "E / RB  REST"
+		var castle_prompt := castle_fountain.get_node("Prompt") as Label
+		castle_prompt.visible = not player.is_resting and _near_fountain(CASTLE_STAGE.FOUNTAIN)
 	if not ladder.active and ladder_guardians.size() > 0 and ladder_guardians.all(func(bat: CharacterBody2D) -> bool: return bat.health <= 0):
 		ladder.unlock()
 		ladder_unlocked.emit()
+
+func _on_other_prince_defeated() -> void:
+	castle.set_open(true)
+	ruins.set_castle_available(true)
+	if underwater.boss.humanity < DEMONIC_VICTORY_THRESHOLD:
+		player.set_demonic_form(true)
+
+func try_castle_interact() -> bool:
+	if underwater.boss.health > 0 or player.is_resting:
+		return false
+	if not completed and castle.can_ring_bell():
+		completed = true
+		player.sound_requested.emit(&"summit_bell")
+		journey_complete.emit()
+		return true
+	return false
+
+func try_ruins_interact() -> bool:
+	var previous := player.position
+	if not ruins.try_interact():
+		return false
+	if player.position != previous:
+		_process(0.0)
+		camera.reset_smoothing()
+	return true
 
 func reset_journey() -> void:
 	completed = false
@@ -142,6 +209,7 @@ func reset_journey() -> void:
 	checkpoint_active = false
 	checkpoint = Vector2(FOUNTAIN_X, GROUND_Y)
 	underwater.boss.reset_boss()
+	ruins.reset_pickup()
 	has_steel_stance = false
 	has_hunter_stance = false
 	has_shakchunni_essence = false
@@ -149,6 +217,7 @@ func reset_journey() -> void:
 	blood_blade_unlocked = false
 	has_discovered_essence = false
 	_set_essence(0)
+	player.set_demonic_form(false)
 	player.reset_to(START)
 	sword_pickup.reset_pickup()
 	amulet_pickup.reset_pickup()
@@ -171,6 +240,12 @@ func _reset_enemies() -> void:
 		bat.reset_enemy()
 	if underwater:
 		underwater.reset_enemies()
+	if castle:
+		castle.reset_stage()
+	if ruins:
+		ruins.reset_ropes()
+		for bat in ruins.enemies:
+			bat.reset_enemy()
 
 func _set_essence(value: int) -> void:
 	essence = maxi(0, value)
@@ -252,12 +327,13 @@ func _near_fountain(at: Vector2 = Vector2(FOUNTAIN_X, GROUND_Y)) -> bool:
 
 func try_rest() -> bool:
 	var at := PALACE_FOUNTAIN if _near_fountain(PALACE_FOUNTAIN) else fountain.position
+	if underwater.boss.health <= 0 and _near_fountain(CASTLE_STAGE.FOUNTAIN):
+		at = CASTLE_STAGE.FOUNTAIN
 	if not _near_fountain(at) or player.is_climbing or player.is_resting:
 		return false
 	checkpoint_active = true
 	checkpoint = at
-	underwater.boss.reset_boss()
-	_reset_enemies()
+	_reset_at_checkpoint()
 	var rest_texture: Texture2D = HUNTER_RESTING if player.stance == &"hunter" else (STEEL_RESTING_ARMED if player.has_sword else STEEL_RESTING_UNARMED) if player.stance == &"steel" else (RESTING_ARMED if player.has_sword else RESTING_UNARMED)
 	player.begin_resting(checkpoint + Vector2.LEFT * 38.0, rest_texture)
 	return true
@@ -267,13 +343,19 @@ func recover_at_fountain() -> void:
 	var boss_drop := get_node_or_null("ShakchunniEssence")
 	if boss_drop:
 		boss_drop.queue_free()
-	if checkpoint != PALACE_FOUNTAIN:
+	if not boss_arena.beaten:
 		boss_arena.reset_encounter()
-	underwater.boss.reset_boss()
-	_reset_enemies()
+	_reset_at_checkpoint()
 	player.recover_at_checkpoint(checkpoint + Vector2.LEFT * 38.0)
 	camera.position = Vector2(minf(checkpoint.x + 220.0, WORLD_WIDTH - 640.0), ForestPrince.HALL_FLOOR_Y - 275.0 if checkpoint == PALACE_FOUNTAIN else 360.0)
+	if checkpoint == CASTLE_STAGE.FOUNTAIN:
+		_process(0.0)
 	camera.reset_smoothing()
+
+func _reset_at_checkpoint() -> void:
+	if underwater.boss.health > 0:
+		underwater.boss.reset_boss()
+	_reset_enemies()
 
 func _build_fountain() -> void:
 	fountain = Node2D.new()
@@ -283,6 +365,9 @@ func _build_fountain() -> void:
 	var art := Sprite2D.new()
 	art.name = "Art"
 	art.texture = FOUNTAIN_TEXTURE
+	fountain_palette = ShaderMaterial.new()
+	fountain_palette.shader = FOUNTAIN_DECAY
+	art.material = fountain_palette
 	art.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	var bounds := art.texture.get_image().get_used_rect()
 	art.region_enabled = true
@@ -308,16 +393,15 @@ func _build_fountain() -> void:
 	fountain_prompt.hide()
 	fountain.add_child(fountain_prompt)
 
-func _on_boss_victory() -> void:
-	if not has_shakchunni_essence and get_node_or_null("ShakchunniEssence") == null:
-		var drop := Area2D.new()
-		drop.name = "ShakchunniEssence"
-		drop.set_script(BOSS_ESSENCE_DROP)
-		drop.position = boss_arena.boss.position + Vector2(0, -65)
-		drop.collected.connect(_on_shakchunni_essence_collected)
-		add_child(drop)
+func _update_fountains(progress: float) -> void:
+	fountain_palette.set_shader_parameter(&"corruption", progress)
+	for site in [fountain, palace_fountain, castle_fountain]:
+		var water := site.get_node("FlowingWater") as FOUNTAIN_WATER
+		water.set_corruption(progress)
 
-func _on_shakchunni_essence_collected() -> void:
+func _on_boss_victory() -> void:
+	if has_shakchunni_essence:
+		return
 	has_shakchunni_essence = true
 	shakchunni_essence_collected.emit()
 
@@ -452,7 +536,7 @@ func _build_ladder() -> void:
 	ladder = ForestLadder.new()
 	ladder.position = Vector2(2280, ForestLadder.TOP_Y)
 	add_child(ladder)
-	player.climb_ladder = ladder
+	player.ladders.append(ladder)
 
 func _animate_atmosphere() -> void:
 	var leaves := Node2D.new()

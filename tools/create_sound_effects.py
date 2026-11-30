@@ -90,4 +90,9 @@ save('land_wood', np.exp(-t * 21) * (0.8 * tone(t, 220, 120) + 0.4 * np.sin(2 * 
 
 t = times(0.22)
 save('land_stone', np.exp(-t * 27) * (0.55 * tone(t, 195, 85) + 0.65 * noise(t, 3)) + 0.3 * bell(t, 1100, decay=25))
-print('Generated 14 sound effects in', out)
+
+t = times(2.4)
+strike = 0.30 * bell(t, 147, decay=1.9) + 0.58 * bell(t, 294, decay=2.5) + 0.37 * bell(t, 352, decay=3.9)
+echo = 0.14 * bell(t, 294, start=0.21, decay=3.4) + 0.08 * bell(t, 352, start=0.36, decay=4.0)
+save('summit_bell', strike + echo)
+print('Generated 15 sound effects in', out)

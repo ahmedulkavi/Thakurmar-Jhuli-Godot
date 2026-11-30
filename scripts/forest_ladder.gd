@@ -1,6 +1,6 @@
 class_name ForestLadder
 extends Node2D
-## A vine-bound ladder that only appears after every forest bat is defeated.
+## A vine-bound ladder with an optional reveal animation.
 
 const TOP_Y := 20.0
 const BOTTOM_Y := 330.0
@@ -13,13 +13,15 @@ const SMOKE_DURATION := 1.25
 
 var active := false
 var reveal_elapsed := 0.0
+var height := BOTTOM_Y - TOP_Y
+var permanent := false
 
 func ready_for_climb() -> bool:
 	return active and reveal_elapsed >= REVEAL_DURATION
 
 func rail_top() -> float:
 	var growth := clampf(reveal_elapsed / REVEAL_DURATION, 0.0, 1.0)
-	return lerpf(BOTTOM_Y - TOP_Y, -HANDRAIL_HEIGHT, growth)
+	return lerpf(height, -HANDRAIL_HEIGHT, growth)
 
 func unlock() -> void:
 	active = true
@@ -37,7 +39,9 @@ func reset_ladder() -> void:
 
 func _ready() -> void:
 	z_index = 0
-	hide()
+	active = permanent
+	visible = permanent
+	reveal_elapsed = SMOKE_DURATION if permanent else 0.0
 	set_process(false)
 
 func _process(delta: float) -> void:
@@ -49,7 +53,6 @@ func _process(delta: float) -> void:
 func _draw() -> void:
 	if not active:
 		return
-	var height := BOTTOM_Y - TOP_Y
 	var visible_top := rail_top()
 	# Dark underpainting and mossy highlights give the rails some depth.
 	for side in [-1.0, 1.0]:

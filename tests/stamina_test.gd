@@ -141,10 +141,9 @@ func _run() -> void:
 	prince.equip_sword()
 	prince.attack()
 	game.pause_journey()
-	_key(KEY_R, true)
-	_key(KEY_R, false)
+	game.menu_restart.pressed.emit()
 	await _frames(3)
-	_check(not paused and prince.stamina == 100.0 and prince.stamina_regen_left == 0.0, "Keyboard restart restores stamina while paused")
+	_check(not paused and prince.stamina == 100.0 and prince.stamina_regen_left == 0.0, "Pause menu restart restores stamina while paused")
 	if failures.is_empty():
 		print("PASS: All stamina checks passed.")
 	else:

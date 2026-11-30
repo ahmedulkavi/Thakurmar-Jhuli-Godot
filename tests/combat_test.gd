@@ -150,10 +150,9 @@ func _run() -> void:
 	_check(front.position.distance_to(front.home) < 1.0 and behind.position.distance_to(behind.home) < 1.0, "Restart returns shades to their original positions")
 	prince.equip_sword()
 	game.pause_journey()
-	_key(KEY_R, true)
-	_key(KEY_R, false)
+	game.menu_restart.pressed.emit()
 	await _frames(3)
-	_check(not paused and not prince.has_sword and prince.health == 100, "Keyboard restart clears combat state while paused")
+	_check(not paused and not prince.has_sword and prince.health == 100, "Pause menu restart clears combat state while paused")
 
 	# Play the final stretch with real AI, movement, pickup, and attack input.
 	game.restart_journey()

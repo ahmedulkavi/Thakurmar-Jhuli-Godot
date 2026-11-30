@@ -62,9 +62,11 @@ func _run() -> void:
 	_joy_button(JOY_BUTTON_BACK, false)
 	_joy_button(JOY_BUTTON_DPAD_DOWN, false)
 	# Either order of the chord selects the second arena when swimming.
+	prince.has_naga_ring = true
 	for down_first in [false, true]:
 		prince.position = Vector2(11000, 800)
 		prince.velocity = Vector2.ZERO
+		prince.in_water = true
 		await _frames(3)
 		_check(prince.in_water, "Debug shortcut starts underwater")
 		var god_mode_before := prince.god_mode

@@ -5,11 +5,23 @@ signal enemy_defeated(at: Vector2, value: int)
 
 const BANK = preload("res://assets/riverbank.png")
 const PALACE = preload("res://assets/underwater-kingdom.png")
+const THRONE_HALL = preload("res://assets/tidal-throne.png")
 const WATER_ENEMY = preload("res://scripts/water_enemy.gd")
 const WATER_START := ForestPrince.WATER_START_X
 const WATER_SURFACE := ForestPrince.WATERLINE_Y
-const WORLD_END := 19000.0
+const HALL_PAINTING_WIDTH := 2172.0
+const HALL_SCALE := (19000.0 - ForestPrince.HALL_APPROACH_X) / HALL_PAINTING_WIDTH
+const GALLERY_BAYS := Rect2(1500, 0, 644, 724)
+const WORLD_END := ForestPrince.HALL_APPROACH_X + (HALL_PAINTING_WIDTH + 2.0 * GALLERY_BAYS.size.x) * HALL_SCALE
 const SEABED_Y := 1100.0
+const BOSS_ILLUSION_LINES := [
+	"What is happening to you brother?",
+	"What is this?",
+	"Why are you attacking me?"
+]
+const BOSS_ILLUSION_DELAY := 0.65
+const BOSS_ILLUSION_INTERVAL := 4.6
+const BOSS_ILLUSION_DURATION := 3.9
 
 var player: ForestPrince
 var enemies: Array[CharacterBody2D] = []
@@ -17,6 +29,12 @@ var backdrop := Sprite2D.new()
 var boss: CharacterBody2D
 var gate_collision: CollisionShape2D
 var fog_prompt: Label
+var boss_illusion: Node2D
+var illusion_line: Label
+var illusion_echo: Label
+var illusion_elapsed := 0.0
+var illusion_index := -1
+var illusion_world_x := 0.0
 var time := 0.0
 
 func _ready() -> void:
@@ -67,6 +85,7 @@ func _ready() -> void:
 	bank_collision.polygon = PackedVector2Array([Vector2(9100, 586), Vector2(9190, 586), Vector2(9300, 600), Vector2(9550, 720), Vector2(9800, 900), Vector2(10000, SEABED_Y), Vector2(ForestPrince.HALL_APPROACH_X, SEABED_Y), Vector2(ForestPrince.DRY_HALL_X, ForestPrince.HALL_FLOOR_Y), Vector2(WORLD_END, ForestPrince.HALL_FLOOR_Y), Vector2(WORLD_END, 1400), Vector2(9100, 1400)])
 	slope.add_child(bank_collision)
 	add_child(slope)
+	_build_shallows()
 	var water := Polygon2D.new()
 	water.name = "WaterTint"
 	water.polygon = PackedVector2Array([Vector2(WATER_START, WATER_SURFACE - 4), Vector2(ForestPrince.DRY_HALL_X, WATER_SURFACE - 4), Vector2(ForestPrince.DRY_HALL_X, 1400), Vector2(WATER_START, 1400)])
@@ -104,27 +123,117 @@ func _ready() -> void:
 		add_child(enemy)
 		enemies.append(enemy)
 
-	var hall := Sprite2D.new()
-	hall.name = "DryThroneHall"
-	hall.texture = preload("res://assets/tidal-throne.png")
-	hall.centered = false
-	var hall_width := WORLD_END - ForestPrince.HALL_APPROACH_X
-	hall.scale = Vector2.ONE * (hall_width / hall.texture.get_width())
-	# Feet and fountain bases sit on the tiles, above the painted front fascia.
-	hall.position = Vector2(ForestPrince.HALL_APPROACH_X, ForestPrince.HALL_FLOOR_Y - hall.texture.get_height() * hall.scale.y * 0.845)
-	hall.material = _shore_fade((ForestPrince.DRY_HALL_X - ForestPrince.HALL_APPROACH_X) / hall_width, 0.0, 0.0)
-	hall.z_index = -6
-	add_child(hall)
+	_build_throne_hall()
 	_build_hall_approach()
 	boss = preload("res://scripts/other_prince.gd").new()
 	boss.player = player
-	boss.position = Vector2(WORLD_END - 620, ForestPrince.HALL_FLOOR_Y)
+	boss.position = Vector2(18380, ForestPrince.HALL_FLOOR_Y)
 	add_child(boss)
 	_build_fog_gate()
+	_build_boss_illusion()
 	boss.started.connect(_seal_fog_gate)
-	boss.ended.connect(_sync_fog_gate)
+	boss.ended.connect(_clear_boss_illusion)
 	boss.defeated.connect(_sync_fog_gate)
 	boss.encounter_reset.connect(_sync_fog_gate)
+	player.died.connect(_clear_boss_illusion)
+
+func _build_shallows() -> void:
+	var start := ForestPrince.SHALLOWS_START_X
+	var end := ForestPrince.SHALLOWS_END_X
+	var surface := ForestPrince.SHALLOWS_Y
+	var bed := StaticBody2D.new()
+	bed.name = "ShallowRiverbed"
+	bed.collision_mask = 0
+	bed.add_to_group("landing_stone")
+	var shelf := CollisionShape2D.new()
+	var shelf_shape := RectangleShape2D.new()
+	shelf_shape.size = Vector2(end - start, 20.0)
+	shelf.position = Vector2((start + end) * 0.5, surface + 10.0)
+	shelf.shape = shelf_shape
+	shelf.one_way_collision = true
+	bed.add_child(shelf)
+	# The collapsed east end seals off the surface above the palace passage.
+	var wall := CollisionPolygon2D.new()
+	wall.polygon = PackedVector2Array([Vector2(end - 12, -1900), Vector2(end + 35, -1900), Vector2(end + 35, surface + 40), Vector2(end - 12, surface + 40)])
+	bed.add_child(wall)
+	add_child(bed)
+
+	var stones := Polygon2D.new()
+	stones.color = Color(0.23, 0.34, 0.30, 0.62)
+	var edge := PackedVector2Array([Vector2(start, surface)])
+	for i in range(1, 59):
+		edge.append(Vector2(lerpf(start, end, i / 59.0), surface + sin(i * 4.1) * 6.0))
+	edge.append(Vector2(end, surface))
+	for i in range(59, -1, -1):
+		edge.append(Vector2(lerpf(start, end, i / 59.0), surface + 20.0 + sin(i * 2.3) * 8.0))
+	stones.polygon = edge
+	bed.add_child(stones)
+	var pier := Polygon2D.new()
+	pier.color = Color("263c39")
+	pier.polygon = PackedVector2Array([Vector2(end - 12, -1900), Vector2(end + 35, -1900), Vector2(end + 35, surface + 40), Vector2(end - 12, surface + 34), Vector2(end - 29, 410), Vector2(end - 8, 195)])
+	bed.add_child(pier)
+
+func _build_throne_hall() -> void:
+	var hall := Node2D.new()
+	hall.name = "DryThroneHall"
+	# Keep the painted tiles under the collision floor throughout the palace.
+	hall.position = Vector2(ForestPrince.HALL_APPROACH_X, ForestPrince.HALL_FLOOR_Y - THRONE_HALL.get_height() * HALL_SCALE * 0.845)
+	hall.scale = Vector2.ONE * HALL_SCALE
+	hall.z_index = -6
+	add_child(hall)
+
+	# The arcade turns at its outer pilaster, then returns to the original end wall.
+	var gallery_start := GALLERY_BAYS.end.x
+	var entrance := _hall_piece(Rect2(0, 0, gallery_start, THRONE_HALL.get_height()), Vector2.ZERO)
+	var feather := (ForestPrince.DRY_HALL_X - ForestPrince.HALL_APPROACH_X) / (HALL_PAINTING_WIDTH * HALL_SCALE)
+	entrance.material = _shore_fade(feather, 0.0, 0.0)
+	hall.add_child(entrance)
+	var gallery := _hall_piece(GALLERY_BAYS, Vector2(gallery_start, 0))
+	gallery.flip_h = true
+	hall.add_child(gallery)
+	var end_wall := Rect2(GALLERY_BAYS.position, Vector2(HALL_PAINTING_WIDTH - GALLERY_BAYS.position.x, THRONE_HALL.get_height()))
+	hall.add_child(_hall_piece(end_wall, Vector2(gallery_start + GALLERY_BAYS.size.x, 0)))
+
+	# Fighters can jump onto the landings or run along the floor in front.
+	var gallery_x := hall.position.x + gallery_start * HALL_SCALE
+	_add_gallery_ledge(gallery_x + 230.0, 88.0, 174)
+	_add_gallery_ledge(gallery_x + 560.0, 116.0, 212)
+	_add_gallery_ledge(gallery_x + 955.0, 88.0, 174)
+
+func _hall_piece(region: Rect2, at: Vector2) -> Sprite2D:
+	var piece := Sprite2D.new()
+	piece.texture = THRONE_HALL
+	piece.centered = false
+	piece.position = at
+	piece.region_enabled = true
+	piece.region_rect = region
+	return piece
+
+func _add_gallery_ledge(center_x: float, height: float, source_width: float) -> void:
+	var ledge := StaticBody2D.new()
+	ledge.name = "GalleryLedge"
+	ledge.position = Vector2(center_x, ForestPrince.HALL_FLOOR_Y - height)
+	ledge.collision_layer = 1
+	ledge.collision_mask = 0
+	ledge.add_to_group("landing_stone")
+	var width := source_width * HALL_SCALE
+	var pier_height := (height - 40.0) / HALL_SCALE
+	for side in [-1.0, 1.0]:
+		var pier := _hall_piece(Rect2(1485, 587 - pier_height, 55, pier_height), Vector2(side * width * 0.31 - 27.5 * HALL_SCALE, 40))
+		pier.scale = Vector2.ONE * HALL_SCALE
+		pier.modulate = Color(0.53, 0.49, 0.52)
+		ledge.add_child(pier)
+	var slab := _hall_piece(Rect2(790, 628, source_width, 44), Vector2(-width * 0.5, 0))
+	slab.scale = Vector2.ONE * HALL_SCALE
+	ledge.add_child(slab)
+	var deck := RectangleShape2D.new()
+	deck.size = Vector2(width, 22.0)
+	var surface := CollisionShape2D.new()
+	surface.position.y = deck.size.y * 0.5
+	surface.shape = deck
+	surface.one_way_collision = true
+	ledge.add_child(surface)
+	add_child(ledge)
 
 func _build_fog_gate() -> void:
 	var gate := StaticBody2D.new()
@@ -169,7 +278,73 @@ func _seal_fog_gate() -> void:
 
 func _sync_fog_gate() -> void:
 	gate_collision.set_deferred("disabled", boss.health <= 0)
+	fog_prompt.visible = can_enter()
 	queue_redraw()
+
+func _build_boss_illusion() -> void:
+	boss_illusion = Node2D.new()
+	boss_illusion.name = "OtherPrinceIllusion"
+	boss_illusion.z_index = 7
+	boss_illusion.hide()
+	add_child(boss_illusion)
+	var font := SystemFont.new()
+	font.font_names = PackedStringArray(["Georgia", "Noto Serif", "DejaVu Serif"])
+	font.font_italic = true
+	illusion_line = Label.new()
+	illusion_line.name = "Line"
+	illusion_line.position = Vector2(-280, -22)
+	illusion_line.size = Vector2(560, 44)
+	illusion_line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	illusion_line.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	illusion_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	illusion_line.add_theme_font_override("font", font)
+	illusion_line.add_theme_font_size_override("font_size", 29)
+	illusion_line.add_theme_color_override("font_color", Color("ffac52"))
+	illusion_line.add_theme_color_override("font_outline_color", Color("201424"))
+	illusion_line.add_theme_constant_override("outline_size", 5)
+	illusion_echo = illusion_line.duplicate() as Label
+	illusion_echo.name = "Echo"
+	illusion_echo.add_theme_color_override("font_color", Color("ee762c"))
+	illusion_echo.add_theme_constant_override("outline_size", 0)
+	boss_illusion.add_child(illusion_echo)
+	boss_illusion.add_child(illusion_line)
+
+func _clear_boss_illusion() -> void:
+	illusion_elapsed = 0.0
+	illusion_index = -1
+	boss_illusion.hide()
+
+func _update_boss_illusion(delta: float) -> void:
+	illusion_elapsed += delta
+	var cue_time := illusion_elapsed - BOSS_ILLUSION_DELAY
+	var index := floori(cue_time / BOSS_ILLUSION_INTERVAL)
+	if index < 0 or index >= BOSS_ILLUSION_LINES.size():
+		boss_illusion.hide()
+		return
+	var age := cue_time - index * BOSS_ILLUSION_INTERVAL
+	if age >= BOSS_ILLUSION_DURATION:
+		boss_illusion.hide()
+		return
+
+	var camera := get_viewport().get_camera_2d()
+	var view_x := camera.get_screen_center_position().x if camera else player.global_position.x
+	if index != illusion_index:
+		illusion_index = index
+		illusion_line.text = BOSS_ILLUSION_LINES[index]
+		illusion_echo.text = illusion_line.text
+		var offsets := [-140.0, 155.0, -75.0]
+		illusion_world_x = view_x + offsets[index]
+
+	var fade := smoothstep(0.0, 0.65, age) * (1.0 - smoothstep(2.65, BOSS_ILLUSION_DURATION, age))
+	var drift := sin(age * 1.45) * 14.0
+	var x := clampf(illusion_world_x + drift, view_x - 310.0, view_x + 310.0)
+	var y := ForestPrince.HALL_FLOOR_Y - 390.0 + (index % 2) * 45.0 - age * 11.0
+	boss_illusion.global_position = Vector2(x, y)
+	boss_illusion.modulate.a = fade * (0.86 + 0.08 * sin(age * 5.0))
+	var echo_offset := Vector2(8.0 + sin(age * 3.5) * 5.0, -5.0 + cos(age * 2.4) * 3.0)
+	illusion_echo.position = illusion_line.position + echo_offset
+	illusion_echo.modulate.a = 0.28 + (1.0 - fade) * 0.19
+	boss_illusion.show()
 
 func _build_hall_approach() -> void:
 	# A submerged stone sill rises into the hall instead of ending at a vertical seam.
@@ -177,16 +352,15 @@ func _build_hall_approach() -> void:
 	var end := Vector2(ForestPrince.DRY_HALL_X, ForestPrince.HALL_FLOOR_Y)
 	var sill := Polygon2D.new()
 	sill.name = "PalaceThreshold"
-	sill.texture = preload("res://assets/tidal-throne.png")
+	sill.texture = THRONE_HALL
 	sill.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	sill.z_index = -5
 	# Feather both ends into the seabed and the hall's existing painted tiles.
 	# Intermediate vertices keep the central stonework solid while the ends blend.
 	sill.polygon = PackedVector2Array([start, start.lerp(end, 0.2), start.lerp(end, 0.8), end, end + Vector2(0, 36), start.lerp(end, 0.8) + Vector2(0, 36), start.lerp(end, 0.2) + Vector2(0, 36), start + Vector2(0, 36)])
-	var texture_scale := (WORLD_END - ForestPrince.HALL_APPROACH_X) / sill.texture.get_width()
 	var uv := PackedVector2Array()
 	for i in range(sill.polygon.size()):
-		uv.append(Vector2((sill.polygon[i].x - start.x) / texture_scale, sill.texture.get_height() * (0.845 if i < 4 else 0.88)))
+		uv.append(Vector2((sill.polygon[i].x - start.x) / HALL_SCALE, sill.texture.get_height() * (0.845 if i < 4 else 0.88)))
 	sill.uv = uv
 	sill.vertex_colors = PackedColorArray([Color(1, 1, 1, 0), Color.WHITE, Color.WHITE, Color(1, 1, 1, 0), Color(0.6, 0.6, 0.6, 0), Color(0.6, 0.6, 0.6), Color(0.6, 0.6, 0.6), Color(0.6, 0.6, 0.6, 0)])
 	add_child(sill)
@@ -216,6 +390,8 @@ func reset_enemies() -> void:
 func _process(delta: float) -> void:
 	time += delta
 	fog_prompt.visible = can_enter()
+	if boss.active and player.health > 0:
+		_update_boss_illusion(delta)
 	if player.position.x > 8500:
 		queue_redraw()
 
